@@ -72,7 +72,8 @@ ${recipe.body}` });
           results.push({ functionResponse: { name: call.name, response: { result } } });
         } catch (error) {
           emit({ type: 'tool_failed', id, error: error.message, detail: error.detail });
-          results.push({ functionResponse: { name: call.name, response: { error: error.message } } });
+          // The model also gets the technical reason, so it can fix its own file; the user sees only the plain words.
+          results.push({ functionResponse: { name: call.name, response: { error: error.message, ...(error.detail ? { technical: String(error.detail).slice(0, 600) } : {}) } } });
         }
       }
       history.push({ role: 'user', parts: results });
