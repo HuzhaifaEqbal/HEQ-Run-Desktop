@@ -125,7 +125,14 @@ async function runTool(project, name, args, onProgress) {
     return { written: args.path };
   }
   if (name === 'plan_video') return planVideo(project, args);
-  if (name === 'render_video') return renderVideo(project, args, onProgress);
+  if (name === 'render_video') {
+    // On a busy computer the render browser can be slow to start the first time, so one failure gets a second try.
+    try {
+      return await renderVideo(project, args, onProgress);
+    } catch {
+      return renderVideo(project, args, onProgress);
+    }
+  }
   throw new Error(`Unknown tool ${name}.`);
 }
 
