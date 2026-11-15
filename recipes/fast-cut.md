@@ -32,5 +32,5 @@ Every word appears at the moment it is spoken (`at` = its time in the scene).
 2. Call plan_video, then read the video file and adjust: one scene per phrase, varied `transition`, alternating close-ups and text looks. Use edit_file per scene.
 3. Render, then report the number of cuts and which moments are the strongest.
 
-## Not available yet
-Motion blur on cuts and a sound effect on each cut are not in the engine yet. Do not promise them.
+## Engine details
+Read the engine guide skill (دليل-المحرك) for every field. Camera tilt (r), hop easing, motion blur (camera.blur), parallax, flash and punch transitions, word looks (glow, bar, shadow) and sound effects (sfx) are all available now.

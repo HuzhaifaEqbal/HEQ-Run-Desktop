@@ -7,6 +7,7 @@ const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
 const { inside, listFiles } = require('./tools.cjs');
 const { runAgent } = require('./agent.cjs');
+const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
 const { deleteRecipe, listRecipes, readRecipe, saveRecipe, userFolder } = require('./recipes.cjs');
 
 // Project files reach the window through their own scheme, never through open file access.
@@ -38,6 +39,7 @@ async function status() {
 
 function projectState() {
   fs.mkdirSync(project, { recursive: true });
+  rememberProject(project);
   return { dir: project, name: path.basename(project), files: listFiles(project) };
 }
 
@@ -106,6 +108,29 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('project:get', projectState);
+  // History: the conversations of the open project, and the projects opened before.
+  ipcMain.handle('chats:list', () => listChats(project));
+  ipcMain.handle('chats:save', (event, steps) => saveChat(project, session, { history, steps }));
+  ipcMain.handle('chats:open', (event, id) => {
+    const chat = readChat(project, id);
+    if (!chat) return null;
+    history = Array.isArray(chat.history) ? chat.history : [];
+    session = chat.id;
+    return { id: chat.id, steps: chat.steps || [] };
+  });
+  ipcMain.handle('chats:delete', (event, id) => {
+    deleteChat(project, id);
+    if (id === session) newConversation();
+    return listChats(project);
+  });
+  ipcMain.handle('projects:recent', recentProjects);
+  ipcMain.handle('project:open', (event, dir) => {
+    if (dir && fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+      project = dir;
+      newConversation();
+    }
+    return projectState();
+  });
   ipcMain.handle('project:choose', async () => {
     const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: project });
     if (!picked.canceled && picked.filePaths[0]) {
@@ -140,7 +165,7 @@ app.whenReady().then(() => {
   ipcMain.handle('recipes:folder', () => shell.openPath(userFolder()));
   ipcMain.handle('agent:send', async (event, text, model, choice = {}) => {
     try {
-      const options = { model: model === 'ultra' ? 'ultra' : 'lite', session, mode: choice.mode === 'auto' ? 'auto' : 'ask', recipe: choice.recipe ? readRecipe(choice.recipe) : null };
+      const options = { model: model === 'ultra' ? 'ultra' : 'lite', session, mode: choice.mode === 'auto' ? 'auto' : 'ask', recipe: choice.recipe ? readRecipe(choice.recipe) : null, skills: listRecipes() };
       await runAgent(history, String(text).slice(0, 8000), project, options, (payload) => send('agent:event', payload));
       send('agent:event', { type: 'done', project: projectState() });
     } catch (error) {

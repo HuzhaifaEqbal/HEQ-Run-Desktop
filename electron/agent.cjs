@@ -1,7 +1,8 @@
 const { api } = require('./session.cjs');
 const { runTool } = require('./tools.cjs');
 
-const MAX_STEPS = 12;
+// Long jobs (measuring a dozen recordings, then building and rendering) need room for many steps.
+const MAX_STEPS = 30;
 
 // What the user reads when a step cannot go on: what happened and what to do, without technical words.
 const STOPS = {
@@ -36,8 +37,9 @@ const MODES = {
   auto: 'Note from the app: the user lets you decide on your own. Do not stop for approvals; make sensible choices, say each one in a line as you go, and only ask when something essential is missing (such as facts about their product). Still never invent facts.',
 };
 
-async function runAgent(history, text, project, { model, session, mode = 'ask', recipe = null }, emit) {
+async function runAgent(history, text, project, { model, session, mode = 'ask', recipe = null, skills = [] }, emit) {
   const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
+  if (skills.length) parts.push({ text: `Note from the app: skills on this computer: ${skills.map((skill) => `${skill.name} (${skill.title})`).join(', ')}.` });
   if (recipe) parts.push({ text: `Note from the app: the user chose the recipe "${recipe.title}" for this request. Follow it:
 
 ${recipe.body}` });

@@ -308,3 +308,15 @@ h1, h2 { font-weight: 600; margin: 0; line-height: 1.35; }
 .field input:focus, .field textarea:focus { border-color: rgba(157, 147, 255, 0.5); }
 .field textarea { min-height: 220px; resize: vertical; line-height: 1.8; }
 .work-step > span:not(.dot) { flex: 1; min-width: 0; } .work-step code { max-width: 40%; }
+
+/* The logo is the menu button. */
+.brand-button { border: 0 !important; background: none !important; padding: 4px 8px !important; }
+.brand-button:hover { background: rgba(255, 255, 255, 0.06) !important; }
+.top-side:first-child .menu-list { inset-inline-end: auto; inset-inline-start: 0; }
+.app-menu { display: flex; flex-direction: column; gap: 2px; min-width: 280px; }
+.page-title { font-size: 14px; color: var(--muted); }
+
+.history-open { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; flex: 1; background: none; border: 0; padding: 0; text-align: start; }
+.history-open:disabled { cursor: default; }
+.history-title { color: #fff; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+.history-path { direction: ltr; text-align: left; font-family: 'JetBrains Mono', monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

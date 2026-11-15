@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
 import { Rich } from './Rich';
 import { Account } from './Account';
+import { History } from './History';
 import { CreditSymbol, PlanBadge } from './CreditSymbol';
 import type { PlanTier } from './brand/creditEngine';
 
@@ -13,6 +14,8 @@ type ModelId = 'lite' | 'ultra';
 type PlanRow = { id: string; dailyCredits: number; priceUsd: number; ultra: boolean; context: number; session: number };
 type Models = { models: { id: ModelId; name: string; available: boolean }[]; limits: { context: number; session: number }; plans: PlanRow[]; plan: string };
 type Recipe = { name: string; title: string; description: string; own: boolean };
+type Page = 'chat' | 'history' | 'plans' | 'account';
+const PAGE_TITLES: Record<Page, string> = { chat: '', history: 'المحادثات والمشاريع', plans: 'الخطط والرصيد', account: 'الحساب والمهارات' };
 type Meter = { used: number; limit: number };
 type ToolStepData = {
   kind: 'tool';
@@ -35,6 +38,12 @@ declare global {
       signOut: () => Promise<Status>;
       project: () => Promise<Project>;
       chooseProject: () => Promise<Project>;
+      openProject: (dir: string) => Promise<Project>;
+      recentProjects: () => Promise<{ dir: string; name: string; opened: number }[]>;
+      chats: () => Promise<{ id: string; title: string; updated: number; count: number }[]>;
+      saveChat: (steps: unknown[]) => Promise<void>;
+      openChat: (id: string) => Promise<{ id: string; steps: any[] } | null>;
+      deleteChat: (id: string) => Promise<{ id: string; title: string; updated: number; count: number }[]>;
       reveal: (relative: string) => Promise<void>;
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
@@ -375,7 +384,7 @@ export function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [models, setModels] = useState<Models | null>(null);
   const [model, setModel] = useState<ModelId>('lite');
-  const [page, setPage] = useState<'chat' | 'plans' | 'account'>('chat');
+  const [page, setPage] = useState<Page>('chat');
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
   const [showPreview, setShowPreview] = useState(() => remembered('panel.preview', true));
   const [steps, setSteps] = useState<Step[]>([]);
@@ -393,6 +402,10 @@ export function App() {
   const [cheer, setCheer] = useState(false);
   const [now, setNow] = useState(Date.now());
   const end = useRef<HTMLDivElement>(null);
+  const stepsRef = useRef<Step[]>([]);
+  useEffect(() => {
+    stepsRef.current = steps;
+  }, [steps]);
 
   useEffect(() => {
     window.heq.status().then(setStatus);
@@ -427,6 +440,7 @@ export function App() {
       }
       if (event.type === 'done' || event.type === 'error') {
         setBusy(false);
+        setTimeout(() => window.heq.saveChat(stepsRef.current), 60);
         setWorking(false);
         if (event.type === 'done') {
           setCheer(true);
@@ -504,22 +518,36 @@ export function App() {
           <button className={`icon-button ${showFiles ? 'on' : ''}`} onClick={() => setShowFiles(!showFiles)} title="المشروع والملفات" aria-pressed={showFiles}>
             <Icon d={ICONS.folder} />
           </button>
-          <div className="brand">
-            <Mark />
-            <span>HEQ Run</span>
-          </div>
+          {/* The logo opens the app's menu: every page lives here instead of tabs along the top. */}
+          <Menu
+            className="brand-button"
+            label={
+              <span className="brand">
+                <Mark />
+                <span>HEQ Run</span>
+              </span>
+            }
+          >
+            {(close) => (
+              <nav className="app-menu" aria-label="الصفحات">
+                {(
+                  [
+                    ['chat', 'المحادثة', 'اشتغل مع هجين على فيديو أو موقع'],
+                    ['history', 'المحادثات والمشاريع', 'ارجع لمحادثة قديمة أو مشروع تاني'],
+                    ['plans', 'الخطط والرصيد', 'رصيدك اليوم وشو بتعطيك كل خطة'],
+                    ['account', 'الحساب والمهارات', 'حسابك، ومهاراتك اللي بتختارها بـ /'],
+                  ] as const
+                ).map(([id, title, hint]) => (
+                  <button key={id} className={`menu-item ${page === id ? 'active' : ''}`} onClick={() => (close(), setPage(id))}>
+                    <span className="model-name">{title}</span>
+                    <span className="muted small">{hint}</span>
+                  </button>
+                ))}
+              </nav>
+            )}
+          </Menu>
         </div>
-        <nav className="track">
-          <button className={page === 'chat' ? 'tab-raised' : ''} onClick={() => setPage('chat')}>
-            المحادثة
-          </button>
-          <button className={page === 'plans' ? 'tab-raised' : ''} onClick={() => setPage('plans')}>
-            الخطط
-          </button>
-          <button className={page === 'account' ? 'tab-raised' : ''} onClick={() => setPage('account')}>
-            الحساب
-          </button>
-        </nav>
+        <div className="page-title">{PAGE_TITLES[page]}</div>
         <div className="top-side end">
           <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={28} /><span dir="ltr">{left}</span></span>}>
             {() => (
@@ -556,6 +584,27 @@ export function App() {
 
       {page === 'plans' ? (
         <Plans models={models} usage={usage} />
+      ) : page === 'history' ? (
+        <History
+          projectName={project?.name || ''}
+          projectDir={project?.dir || ''}
+          onOpenChat={async (id) => {
+            const chat = await window.heq.openChat(id);
+            if (!chat) return;
+            // A running step from a closed app can no longer finish, so it shows as stopped.
+            setSteps(chat.steps.map((step: Step) => (step.kind === 'tool' && step.state === 'running' ? { ...step, state: 'failed', error: 'وقفت لما تسكّر التطبيق.' } : step)));
+            setContext({ used: 0, limit: 0 });
+            setSession({ used: 0, limit: 0, credits: 0 });
+            setPage('chat');
+          }}
+          onOpenProject={async (dir) => {
+            const next = await window.heq.openProject(dir);
+            setProject(next);
+            newChat();
+            setVideo('');
+            setSite('');
+          }}
+        />
       ) : page === 'account' ? (
         <Account
           email={status.user?.email}

@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { SERVER, MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
 const { api } = require('./session.cjs');
+const { importFiles, measureAudio, serveProject, localSources } = require('./media.cjs');
 
 const MAX_READ = 200 * 1024;
 const MAX_WRITE = 500 * 1024;
@@ -117,7 +118,21 @@ const RENDER_STAGES = [
   [/Encoded|Stitching|Encoding/, 'عم احفظ الفيديو'],
 ];
 
-function renderVideo(project, { spec }, onProgress, stage = () => undefined) {
+async function renderVideo(project, args, onProgress, stage = () => undefined) {
+  // The project's own pictures, voices and clips are served on this computer while the render runs.
+  // The plan decides the watermark, never the video file: the server says which plan this account has.
+  const credits = await api('/api/credits').then((response) => response.json()).catch(() => null);
+  const plan = credits?.plans?.find((item) => item.id === credits?.usage?.plan);
+  const watermark = plan ? Boolean(plan.watermark) : true;
+  const server = await serveProject(project);
+  try {
+    return await renderWith(project, args, onProgress, stage, server.port, watermark);
+  } finally {
+    server.close();
+  }
+}
+
+function renderWith(project, { spec }, onProgress, stage, port, watermark) {
   return new Promise((resolve, reject) => {
     const source = inside(project, spec);
     if (!fs.existsSync(source)) return reject(plain(`ما لقيت ملف الفيديو ${spec}.`, 'missing spec'));
@@ -126,11 +141,17 @@ function renderVideo(project, { spec }, onProgress, stage = () => undefined) {
     const output = inside(project, `renders/${name}.mp4`);
     fs.mkdirSync(path.dirname(props), { recursive: true });
     fs.mkdirSync(path.dirname(output), { recursive: true });
-    fs.writeFileSync(props, JSON.stringify(absolute(JSON.parse(fs.readFileSync(source, 'utf8')))));
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(source, 'utf8'));
+    } catch (error) {
+      return reject(plain('ملف الفيديو فيه غلط بالكتابة وما قدرت اقرأه.', error.message));
+    }
+    fs.writeFileSync(props, JSON.stringify(localSources(absolute({ ...parsed, watermark }), project, port)));
     const started = Date.now();
     const child = spawn(
       process.execPath,
-      [path.join(MOTION_DIR, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'), 'render', MOTION_ENTRY, 'HeqMotion', output, `--props=${props}`, '--codec=h264', '--crf=20', '--x264-preset=veryfast', '--concurrency=4'],
+      [path.join(MOTION_DIR, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'), 'render', MOTION_ENTRY, 'HeqMotion', output, `--props=${props}`, '--codec=h264', '--crf=20', '--x264-preset=veryfast', '--concurrency=4', '--timeout=120000'],
       // Electron runs the Remotion command line as plain Node.
       { cwd: MOTION_DIR, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
     );
@@ -196,6 +217,19 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     const target = inside(project, args.path);
     if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`ما لقيت صفحة ${args.path}.`, 'missing page');
     return { site: path.relative(project, target).split(path.sep).join('/') };
+  }
+  if (name === 'import_files') {
+    stage('عم انسخ ملفاتك لجوّا المشروع');
+    return importFiles(project, args.from);
+  }
+  if (name === 'measure_audio') {
+    stage('عم قيس الصوت وحدد وين الكلمات');
+    return measureAudio(project, inside(project, args.path), args.text);
+  }
+  if (name === 'read_skill') {
+    const skill = require('./recipes.cjs').readRecipe(String(args.name || '').replace(/^\/+/, ''));
+    if (!skill) throw plain(`ما في مهارة اسمها ${args.name}.`, 'missing skill');
+    return { name: skill.name, title: skill.title, instructions: skill.body };
   }
   if (name === 'save_skill') {
     const saved = require('./recipes.cjs').saveRecipe({ name: args.name, title: args.title, description: args.description, body: args.body });

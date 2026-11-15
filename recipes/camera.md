@@ -15,7 +15,7 @@ Few shots, and the camera does the work. Built on the user's own production note
 ## How the engine works (read this before editing)
 - Each scene has `camera`: `{ from, to, x, y, panFrom, panTo, keys }`. With `keys`, the camera eases from one key to the next:
   `keys: [{ t, zoom, x, y, pan }]`, where `t` is seconds inside the scene, `zoom` 1 is the full frame, `x`/`y` is the point the zoom centres on in percent of the frame (0–100), and `pan` slides the whole world sideways in percent.
-- The camera moves characters, shapes, places and props. Words, captions and seals stay fixed on screen on purpose, so they never shake. Plan word positions on the screen, not in the world.
+- Set `textInWorld: true` on each scene in this style, so words sit in the world beside the characters and the camera moves them too. Without it, words stay fixed on screen.
 - Elements have `x`, `y`, `w`, `h` in percent, `at` (seconds when they enter), `dur`, `enter` (`fade`, `left`, `right`, `up`, `down`, `scale`, `spin`), `exit`, `exitAt`, `loop` (`float`, `pulse`, `sway`, `spin`) and optional `keys: [{ t, x, y }]` to travel.
 
 ## Camera moves, tied to the words
@@ -40,5 +40,5 @@ For a scene that tells steps (pray, stand up, work, try), lay the poses along a 
 3. Tell the user in one line per scene what the camera does, then render.
 4. After the render, say which moments the user should watch closely (fast hops, words near the edges).
 
-## Not available yet
-Camera tilt (rotation), springy overshoot, motion blur from camera speed and sound effects on each move are not in the engine yet. Do not promise them; say they are coming if the user asks.
+## Engine details
+Read the engine guide skill (دليل-المحرك) for every field. Camera tilt (r), hop easing, motion blur (camera.blur), parallax, flash and punch transitions, word looks (glow, bar, shadow) and sound effects (sfx) are all available now.
