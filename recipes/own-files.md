@@ -34,7 +34,7 @@ For each recording call measure_audio with the exact line from the brief as `tex
 
 ## 5. Show the plan, then build
 Before writing the file, show the user a short table: scene, lines in it, seconds, what the camera does. In ask mode wait for approval.
-Write the file, read it back, check every src and time, then render.
+Write the file, then call check_video. Fix every overlap and cut edge it lists and anything that looks crowded in its frames, check again, and repeat until it is clean (up to four rounds). Follow the layout rules in the engine guide: every line's words leave when the next line starts, words never sit on a character, characters never overlap. Then render.
 
 ## 6. After the render
 Report scene by scene in a few lines. List plainly what only the user can check: word timing against the voice, the pauses, effect volume, and whether any word looks cut at the edges. Ask: good, or what to change.

@@ -2,7 +2,7 @@ const { api } = require('./session.cjs');
 const { runTool } = require('./tools.cjs');
 
 // Long jobs (measuring a dozen recordings, then building and rendering) need room for many steps.
-const MAX_STEPS = 30;
+const MAX_STEPS = 40;
 
 // What the user reads when a step cannot go on: what happened and what to do, without technical words.
 const STOPS = {
@@ -59,6 +59,7 @@ ${recipe.body}` });
       if (!calls.length) return;
 
       const results = [];
+      const pictures = [];
       for (const call of calls) {
         const id = `${Date.now()}-${Math.random()}`;
         emit({ type: 'tool', id, name: call.name, args: call.args || {} });
@@ -68,6 +69,15 @@ ${recipe.body}` });
             notify: (message) => emit({ type: 'notice', text: message }),
             onStage: (text) => emit({ type: 'stage', id, text }),
           });
+          // Frames from a check go to the model as real pictures, after the answers; the answer only says what each one shows.
+          if (Array.isArray(result?.pictures)) {
+            const shown = result.pictures.map((picture, n) => ({ picture: n + 1, scene: picture.scene, second: picture.second }));
+            pictures.push(...result.pictures);
+            const { pictures: _, ...rest } = result;
+            emit({ type: 'tool_done', id, result: { ...rest, pictures: shown.length } });
+            results.push({ functionResponse: { name: call.name, response: { result: { ...rest, pictures: shown } } } });
+            continue;
+          }
           emit({ type: 'tool_done', id, result });
           results.push({ functionResponse: { name: call.name, response: { result } } });
         } catch (error) {
@@ -75,6 +85,13 @@ ${recipe.body}` });
           // The model also gets the technical reason, so it can fix its own file; the user sees only the plain words.
           results.push({ functionResponse: { name: call.name, response: { error: error.message, ...(error.detail ? { technical: String(error.detail).slice(0, 600) } : {}) } } });
         }
+      }
+      if (pictures.length) {
+        // Only the newest check's frames stay in the conversation; older ones become a short note.
+        for (const turn of history)
+          turn.parts = turn.parts.map((part) => (part.inlineData ? { text: '(frames from an earlier check, replaced by newer ones)' } : part));
+        results.push({ text: `Frames from the check, in order: ${pictures.map((picture, n) => `picture ${n + 1} = scene ${picture.scene} at ${picture.second}s`).join('; ')}.` });
+        for (const picture of pictures.slice(0, 8)) results.push({ inlineData: { mimeType: 'image/jpeg', data: picture.data } });
       }
       history.push({ role: 'user', parts: results });
     }

@@ -65,6 +65,16 @@ Every element: `type`, `x`, `y` (centre, percent), `w`, `h` (percent), `color`, 
 - rect, circle, ring, triangle, glow: shapes. glow is a soft light spot.
 - character, prop, seal: the library's drawn characters and objects (only when the user wants drawn ones).
 
+## Layout rules (nothing on top of anything)
+- One line at a time: give every word element of a line `exitAt` = the second the next line starts (exit fade or scale). A line's words must never still be on screen while the next line is spoken.
+- Fewer, bigger blocks: put a line's words in 1 to 3 word elements (for example the small lead-in, then the key word), not one element per word piled up.
+- The camera magnifies the world: with `textInWorld`, a point at distance d (percent) from the camera's centre lands at d × zoom on screen. So for each line, keep its words and its speaker within 40 ÷ zoom percent of the camera's x and y for that line, and keep a word's width w at most 85 ÷ zoom.
+- Words never sit on a character: put them above the head or beside the body, on the side facing the middle of the frame. Leave a gap of at least 3 percent between any two words or between a word and a picture.
+- Characters never overlap each other: stations at least the character's width plus 8 percent apart (use pan for long worlds). Only one or two characters in view at a time.
+- Screenshots and phones get their own station; words go above or below them, never across.
+- Text height: a word element is about size × 1.35 px tall per line; long text wraps when it is wider than w. Keep big sizes (150+) for one or two words.
+- Always run check_video before rendering and fix what it reports.
+
 ## Order and layers
 Later elements draw on top. Put backgrounds and glows first, then characters, then words.
 
