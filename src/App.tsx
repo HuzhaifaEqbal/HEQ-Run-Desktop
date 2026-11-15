@@ -444,7 +444,7 @@ export function App() {
   const total = usage ? usage.limit + usage.bonus : 0;
   const left = usage ? usage.remaining + usage.bonus : 0;
   const limits = models?.limits;
-  const videos = useMemo(() => (project?.files || []).filter((file) => file.path.endsWith('.mp4')), [project]);
+  const work = steps.filter((step): step is ToolStepData => step.kind === 'tool' && step.name !== 'list_project_files' && step.name !== 'read_file');
 
   if (!status) return <div className="center muted">…</div>;
   if (!status.signedIn) return <SignIn />;
@@ -659,12 +659,21 @@ export function App() {
               ) : (
                 <div className="empty muted">الفيديو أو الموقع بيظهر هون</div>
               )}
-              {videos.length > 0 && (
-                <div className="renders">
-                  {videos.map((file) => (
-                    <button key={file.path} className="file" onClick={() => window.heq.reveal(file.path)}>
-                      افتح مكان {file.path.split('/').pop()}
-                    </button>
+              {(site || video) && (
+                <button className="reveal" onClick={() => window.heq.reveal((site || video).split('?')[0])}>
+                  افتح مكان الملف على جهازك
+                </button>
+              )}
+              {/* The path that led here: each step of this conversation, in order. */}
+              {work.length > 0 && (
+                <div className="work">
+                  <div className="label">خطوات الشغل</div>
+                  {work.map((step) => (
+                    <div key={step.id} className={`work-step ${step.state}`}>
+                      <span className={`dot ${step.state}`} />
+                      <span>{step.state === 'running' ? step.stages[step.stages.length - 1] || TOOL_NAMES[step.name] : TOOL_NAMES[step.name] || step.name}</span>
+                      {Boolean(step.args.path || step.args.spec || step.args.name) && <code>{String(step.args.path || step.args.spec || step.args.name)}</code>}
+                    </div>
                   ))}
                 </div>
               )}

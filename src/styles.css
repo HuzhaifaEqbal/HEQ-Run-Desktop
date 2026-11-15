@@ -218,3 +218,40 @@ h1, h2 { font-weight: 600; margin: 0; line-height: 1.35; }
 .cost { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-radius: 18px; font-size: 14px; }
 .cost-value { display: flex; align-items: center; gap: 6px; font-weight: 500; }
 .credit-chip { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Writing sits straight on the background, the way a conversation reads; only the user's own
+   message keeps its bubble. Steps are lines with a dot, and their details open as plain text. */
+.msg.text { align-self: stretch; max-width: none; background: none; border: 0; padding: 2px 4px; line-height: 1.95; }
+.msg.notice, .msg.stop { align-self: stretch; max-width: none; background: none; border: 0; padding: 2px 4px; }
+.msg.notice::before { content: 'ⓘ  '; color: var(--warn); }
+.msg.stop::before { content: '⚠  '; color: var(--bad); }
+.tool { background: none; border: 0; border-radius: 0; padding: 0 4px; }
+.tool-head { gap: 10px; padding: 4px 0; color: rgba(255, 255, 255, 0.82); }
+.tool-head:hover { color: #fff; }
+.tool-body { margin: 2px 0 6px; padding-inline-start: 18px; border-inline-start: 1px solid var(--line-bright); margin-inline-start: 3px; }
+.tool pre { background: none; margin: 4px 0; max-height: 260px; }
+.tool-error { padding-inline-start: 18px; }
+.steps { gap: 12px; }
+
+/* The scrolling areas span the whole width, so their scrollbar sits at the window's edge
+   instead of drawing a line through the middle when the side panels are closed. */
+.chat { max-width: none; justify-self: stretch; }
+.steps, .chat-head { padding-inline: max(8px, calc((100% - 900px) / 2)); }
+.composer { margin-inline: max(0px, calc((100% - 900px) / 2)); }
+.page { max-width: none; margin: 0; padding-inline: max(8px, calc((100% - 980px) / 2)); }
+.steps::-webkit-scrollbar-thumb, .page::-webkit-scrollbar-thumb, .files::-webkit-scrollbar-thumb { background: transparent; }
+.steps:hover::-webkit-scrollbar-thumb, .page:hover::-webkit-scrollbar-thumb, .files:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); background-clip: padding-box; }
+
+/* Icons sit in the middle of their buttons. */
+.icon-button svg, .menu-button svg, .btn-ghost svg { display: block; flex: none; }
+.icon-button { line-height: 0; padding: 0; }
+
+/* What was done so far, under the preview. */
+.work { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: auto; }
+.work .label { margin-bottom: 2px; }
+.work-step { display: flex; align-items: center; gap: 8px; font-size: 13px; color: rgba(255, 255, 255, 0.78); }
+.work-step code { color: var(--muted); font-size: 11px; direction: ltr; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-step .dot { width: 7px; height: 7px; }
+.work-step.failed { color: #ffc4cb; }
+.reveal { margin-top: 10px; align-self: flex-start; background: none; border: 0; color: var(--violet); font-size: 12px; padding: 0; }
+.work-step .dot.done { background: var(--ok); box-shadow: 0 0 8px var(--ok); } .work-step .dot.failed { background: var(--bad); } .work-step .dot.running { animation: pulse 1s infinite; }
