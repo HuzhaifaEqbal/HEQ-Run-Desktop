@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { Readable } = require('node:stream');
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require('electron');
 const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
@@ -74,7 +75,18 @@ app.whenReady().then(() => {
   protocol.handle('heq-file', (request) => {
     try {
       const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
-      return net.fetch(pathToFileURL(inside(project, relative)).toString());
+      const file = inside(project, relative);
+      // Videos ask for parts of the file when the user skips ahead; a plain file fetch ignores that and the preview cannot seek.
+      const range = String(request.headers.get('range') || '').match(/bytes=(\d*)-(\d*)/);
+      if (!range || !fs.existsSync(file)) return net.fetch(pathToFileURL(file).toString());
+      const size = fs.statSync(file).size;
+      const start = range[1] ? Number(range[1]) : 0;
+      const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      const type = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), {
+        status: 206,
+        headers: { 'Content-Type': type, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes' },
+      });
     } catch {
       return new Response('Not found', { status: 404 });
     }

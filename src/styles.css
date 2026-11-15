@@ -90,7 +90,8 @@ h1, h2 { font-weight: 600; margin: 0; line-height: 1.35; }
 .code { font-family: 'JetBrains Mono', monospace; font-size: 32px; letter-spacing: 6px; padding: 12px 24px; border-radius: 16px; border: 1px solid var(--line-bright); background: rgba(0, 0, 0, 0.35); direction: ltr; }
 
 .shell { height: 100vh; display: flex; flex-direction: column; padding: 14px; gap: 14px; }
-.top { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; border-radius: 20px; }
+/* The top bar's blur makes its own layer, so it must sit above the panels for its menus to open over them. */
+.top { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; border-radius: 20px; position: relative; z-index: 30; }
 .who { display: flex; align-items: center; gap: 12px; font-size: 13px; }
 .app { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px 1fr 330px; gap: 14px; }
 .side, .preview { padding: 18px; display: flex; flex-direction: column; min-height: 0; }
