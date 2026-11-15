@@ -7,8 +7,12 @@ const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
 const { inside, listFiles } = require('./tools.cjs');
 const { runAgent } = require('./agent.cjs');
+const { deleteRecipe, listRecipes, readRecipe, saveRecipe, userFolder } = require('./recipes.cjs');
 
 // Project files reach the window through their own scheme, never through open file access.
+// Development only: keep tests out of the real Documents folder.
+if (process.env.HEQ_DOCUMENTS) app.setPath('documents', process.env.HEQ_DOCUMENTS);
+
 protocol.registerSchemesAsPrivileged([{ scheme: 'heq-file', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }]);
 
 let win = null;
@@ -116,9 +120,27 @@ app.whenReady().then(() => {
 
   ipcMain.handle('credits:get', () => api('/api/credits').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
-  ipcMain.handle('agent:send', async (event, text, model) => {
+  ipcMain.handle('recipes:list', listRecipes);
+  ipcMain.handle('recipes:read', (event, name) => readRecipe(name));
+  // Errors come back as data so the page can show them in its own words.
+  ipcMain.handle('recipes:save', (event, recipe, previousName) => {
     try {
-      const options = { model: model === 'ultra' ? 'ultra' : 'lite', session };
+      return saveRecipe(recipe, previousName);
+    } catch (error) {
+      return { error: error.message };
+    }
+  });
+  ipcMain.handle('recipes:delete', (event, name) => {
+    try {
+      return deleteRecipe(name);
+    } catch (error) {
+      return { error: error.message };
+    }
+  });
+  ipcMain.handle('recipes:folder', () => shell.openPath(userFolder()));
+  ipcMain.handle('agent:send', async (event, text, model, choice = {}) => {
+    try {
+      const options = { model: model === 'ultra' ? 'ultra' : 'lite', session, mode: choice.mode === 'auto' ? 'auto' : 'ask', recipe: choice.recipe ? readRecipe(choice.recipe) : null };
       await runAgent(history, String(text).slice(0, 8000), project, options, (payload) => send('agent:event', payload));
       send('agent:event', { type: 'done', project: projectState() });
     } catch (error) {

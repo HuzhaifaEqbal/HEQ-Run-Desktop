@@ -197,6 +197,10 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`ما لقيت صفحة ${args.path}.`, 'missing page');
     return { site: path.relative(project, target).split(path.sep).join('/') };
   }
+  if (name === 'save_skill') {
+    const saved = require('./recipes.cjs').saveRecipe({ name: args.name, title: args.title, description: args.description, body: args.body });
+    return { saved: `/${saved.name}` };
+  }
   if (name === 'write_script') return writeScript(args, stage);
   if (name === 'plan_video') return planVideo(project, args, stage);
   if (name === 'render_video') {

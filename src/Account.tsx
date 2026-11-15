@@ -1,0 +1,162 @@
+import { useEffect, useState } from 'react';
+
+type Skill = { name: string; title: string; description: string; own: boolean };
+type Draft = { name: string; title: string; description: string; body: string; previous?: string };
+const EMPTY: Draft = { name: '', title: '', description: '', body: '' };
+
+type Props = {
+  email?: string;
+  planName: string;
+  onPlans: () => void;
+  onSignOut: () => void;
+  onSkillsChanged: () => void;
+};
+
+// Account settings: who is signed in, and every skill — the app's own and the ones the user wrote.
+// Everything opens in place on the page; nothing pops up.
+export function Account({ email, planName, onPlans, onSignOut, onSkillsChanged }: Props) {
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [saved, setSaved] = useState('');
+
+  const load = () => window.heq.recipes().then(setSkills);
+  useEffect(() => {
+    load();
+  }, []);
+
+  const edit = async (skill: Skill) => {
+    const full = await window.heq.readRecipe(skill.name);
+    setError('');
+    // Editing one of the app's skills saves the user's own copy under the same name.
+    setDraft({ name: skill.name, title: skill.title, description: skill.description, body: full?.body?.trim() || '', previous: skill.own ? skill.name : undefined });
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    const result = await window.heq.saveRecipe(draft, draft.previous);
+    if (result?.error) return setError(result.error);
+    setDraft(null);
+    setSaved(result.name);
+    setTimeout(() => setSaved(''), 2500);
+    await load();
+    onSkillsChanged();
+  };
+
+  const remove = async (name: string) => {
+    if (confirm !== name) return setConfirm(name);
+    const result = await window.heq.deleteRecipe(name);
+    setConfirm('');
+    if (result?.error) return setError(result.error);
+    await load();
+    onSkillsChanged();
+  };
+
+  return (
+    <div className="page account-page">
+      <h1>
+        إعدادات <span className="gradient">الحساب</span>
+      </h1>
+
+      <section className="account-block">
+        <div className="account-row">
+          <div>
+            <div className="label">الحساب</div>
+            <div className="account-email">{email}</div>
+          </div>
+          <div className="account-actions">
+            <span className="pill">{planName}</span>
+            <button className="btn-ghost" onClick={onPlans}>
+              الخطط والرصيد
+            </button>
+            <button className="btn-ghost danger-text" onClick={onSignOut}>
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="account-block">
+        <div className="account-row">
+          <div>
+            <h2 className="section-title">المهارات</h2>
+            <p className="muted small">اكتب / بالمحادثة لتختار مهارة. فيك تكتب مهارة هون، أو تلصقها بالمحادثة وتقول لهجين «احفظها كمهارة».</p>
+          </div>
+          <div className="account-actions">
+            <button className="btn-ghost" onClick={() => window.heq.openRecipesFolder()}>
+              افتح مجلد المهارات
+            </button>
+            <button className="btn-primary" onClick={() => (setError(''), setDraft({ ...EMPTY }))}>
+              مهارة جديدة
+            </button>
+          </div>
+        </div>
+
+        {draft && (
+          <div className="skill-editor">
+            <div className="field-row">
+              <label className="field">
+                <span>الاسم بعد /</span>
+                <input dir="auto" value={draft.name} placeholder="إعلان-مطعم" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+              </label>
+              <label className="field">
+                <span>العنوان</span>
+                <input value={draft.title} placeholder="إعلان لمطعم" onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+              </label>
+            </div>
+            <label className="field">
+              <span>شو بتعمل، بسطر واحد</span>
+              <input value={draft.description} placeholder="نص قصير بيبلش بالأكلة، وبينتهي بالعنوان ورقم الحجز" onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+            </label>
+            <label className="field">
+              <span>تعليمات المهارة لهجين</span>
+              <textarea
+                dir="auto"
+                value={draft.body}
+                placeholder="اكتب أو الصق كيف بدك هجين يشتغل بهالمهارة: الترتيب، الأسلوب، القواعد…"
+                onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+              />
+            </label>
+            {error && <p className="error small">{error}</p>}
+            <div className="account-actions">
+              <button className="btn-primary" onClick={save}>
+                احفظ المهارة
+              </button>
+              <button className="btn-ghost" onClick={() => setDraft(null)}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!draft && error && <p className="error small">{error}</p>}
+
+        <div className="skill-list">
+          {skills.map((skill) => (
+            <div key={skill.name} className={`skill-row ${saved === skill.name ? 'just-saved' : ''}`}>
+              <div className="skill-main">
+                <div className="skill-name">
+                  <code>/{skill.name}</code>
+                  <span>{skill.title}</span>
+                  <span className={`tag ${skill.own ? '' : 'soft'}`}>{skill.own ? 'مهارتك' : 'من التطبيق'}</span>
+                </div>
+                {skill.description && <p className="muted small">{skill.description}</p>}
+              </div>
+              <div className="skill-actions">
+                <button className="link" onClick={() => edit(skill)}>
+                  {skill.own ? 'تعديل' : 'عدّل نسخة إلك'}
+                </button>
+                {skill.own && (
+                  <button className="link danger-text" onClick={() => remove(skill.name)} onBlur={() => setConfirm('')}>
+                    {confirm === skill.name ? 'متأكد؟ اكبس كمان مرة' : 'حذف'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

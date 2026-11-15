@@ -30,11 +30,21 @@ async function step(history, model, session) {
 
 // The model decides and the app acts: each step either answers or asks for tools,
 // which run here on the user's computer before the conversation continues.
-async function runAgent(history, text, project, { model, session }, emit) {
+// Notes from the app ride along with the user's words: the chosen recipe and whether to ask before acting.
+const MODES = {
+  ask: 'Note from the app: the user wants you to ask before every step that makes or changes something, and to wait for their answer.',
+  auto: 'Note from the app: the user lets you decide on your own. Do not stop for approvals; make sensible choices, say each one in a line as you go, and only ask when something essential is missing (such as facts about their product). Still never invent facts.',
+};
+
+async function runAgent(history, text, project, { model, session, mode = 'ask', recipe = null }, emit) {
+  const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
+  if (recipe) parts.push({ text: `Note from the app: the user chose the recipe "${recipe.title}" for this request. Follow it:
+
+${recipe.body}` });
   // After a stop mid-task the last turn may already be the user's (tool results); the new words join it.
   const last = history[history.length - 1];
-  if (last?.role === 'user') last.parts.push({ text });
-  else history.push({ role: 'user', parts: [{ text }] });
+  if (last?.role === 'user') last.parts.push(...parts);
+  else history.push({ role: 'user', parts });
   const mark = history.length;
   try {
     for (let i = 0; i < MAX_STEPS; i++) {
@@ -70,8 +80,8 @@ async function runAgent(history, text, project, { model, session }, emit) {
     // A step that never reached the model leaves no trace, so the user can simply send again.
     if (history.length === mark) {
       const turn = history[mark - 1];
-      if (turn.parts.length > 1) turn.parts.pop();
-      else history.pop();
+      turn.parts.splice(turn.parts.length - parts.length);
+      if (!turn.parts.length) history.pop();
     }
     if (error instanceof Stop) throw error;
     throw new Stop(STOPS.server);

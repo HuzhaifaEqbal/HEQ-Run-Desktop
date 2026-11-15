@@ -255,3 +255,56 @@ h1, h2 { font-weight: 600; margin: 0; line-height: 1.35; }
 .work-step.failed { color: #ffc4cb; }
 .reveal { margin-top: 10px; align-self: flex-start; background: none; border: 0; color: var(--violet); font-size: 12px; padding: 0; }
 .work-step .dot.done { background: var(--ok); box-shadow: 0 0 8px var(--ok); } .work-step .dot.failed { background: var(--bad); } .work-step .dot.running { animation: pulse 1s infinite; }
+
+/* Formatted writing from Hajeen. */
+.msg p { margin: 0 0 6px; }
+.msg p:last-child { margin-bottom: 0; }
+.msg ol, .msg ul { margin: 2px 0 8px; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 4px; }
+.msg strong { font-weight: 600; color: #fff; }
+.msg code { font-family: 'JetBrains Mono', monospace; font-size: 0.85em; padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.07); direction: ltr; unicode-bidi: isolate; }
+.rich-heading { font-weight: 600; color: #fff; margin-top: 4px !important; }
+
+/* The message box: a switch on top, joined to it, and the send arrow inside. */
+.composer-wrap { position: relative; display: flex; flex-direction: column; margin-inline: max(0px, calc((100% - 900px) / 2)); }
+.composer-wrap .composer { margin: 0; }
+.composer-tabs { display: flex; align-items: flex-end; gap: 8px; padding-inline: 18px; }
+.mode-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-bottom: 0; border-radius: 16px 16px 0 0; background: rgba(255, 255, 255, 0.04); }
+.mode-switch button { border: 0; background: none; border-radius: 12px; padding: 5px 14px; font-size: 12px; color: rgba(255, 255, 255, 0.55); }
+.mode-switch button:hover { color: #fff; }
+.mode-switch button.on { color: #fff; background: linear-gradient(180deg, #403e58, #21202f); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.recipe-chip { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 4px; padding: 3px 6px 3px 12px; border-radius: 999px; font-size: 12px; background: rgba(157, 147, 255, 0.16); border: 1px solid rgba(157, 147, 255, 0.4); color: #e3dfff; direction: ltr; }
+.recipe-chip button { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: #fff; padding: 0; }
+.recipe-chip svg { width: 12px; height: 12px; display: block; }
+.composer { align-items: flex-end; padding: 8px 8px 8px 8px; border-radius: 22px; background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); backdrop-filter: blur(26px); }
+.composer:focus-within { border-color: rgba(157, 147, 255, 0.45); }
+.composer textarea { height: 52px; padding: 8px 10px; line-height: 1.7; }
+.send-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 2px solid #fff; padding: 0; color: #0c0b16; background: linear-gradient(to top, #cdc7ff 15%, #ffffff 80%); box-shadow: 0 0 24px -8px rgba(157, 147, 255, 0.8); transition: 0.2s; }
+.send-icon svg { display: block; width: 18px; height: 18px; }
+.send-icon:hover:not(:disabled) { transform: translateY(-1px); }
+.send-icon:disabled { opacity: 0.3; box-shadow: none; border-color: rgba(255, 255, 255, 0.4); }
+.slash-menu { position: absolute; bottom: calc(100% + 8px); inset-inline-start: 0; z-index: 20; width: min(420px, 100%); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+
+/* Account settings and skills: written straight on the page, sections split by a thin line. */
+.account-page { gap: 8px; }
+.account-page h1 { font-size: 34px; margin-bottom: 8px; }
+.account-block { width: 100%; padding: 18px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; }
+.account-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.account-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.account-email { font-size: 16px; color: #fff; }
+.section-title { font-size: 20px; margin: 0 0 4px; }
+.danger-text { color: #ffc4cb !important; }
+.skill-list { display: flex; flex-direction: column; }
+.skill-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 4px; border-bottom: 1px solid var(--line); transition: background 0.6s; }
+.skill-row.just-saved { background: rgba(95, 211, 154, 0.08); }
+.skill-main { min-width: 0; }
+.skill-main p { margin: 2px 0 0; }
+.skill-name { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.skill-name code { font-family: 'JetBrains Mono', monospace; color: #bdb6ff; direction: ltr; unicode-bidi: isolate; }
+.skill-actions { display: flex; gap: 16px; flex: none; font-size: 13px; }
+.skill-editor { display: flex; flex-direction: column; gap: 12px; padding: 16px 0 4px; }
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.field input, .field textarea { font: inherit; font-size: 14px; color: #fff; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; outline: none; }
+.field input:focus, .field textarea:focus { border-color: rgba(157, 147, 255, 0.5); }
+.field textarea { min-height: 220px; resize: vertical; line-height: 1.8; }
+.work-step > span:not(.dot) { flex: 1; min-width: 0; } .work-step code { max-width: 40%; }

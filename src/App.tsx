@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
+import { Rich } from './Rich';
+import { Account } from './Account';
 import { CreditSymbol, PlanBadge } from './CreditSymbol';
 import type { PlanTier } from './brand/creditEngine';
 
@@ -10,6 +12,7 @@ type Project = { dir: string; name: string; files: FileItem[] };
 type ModelId = 'lite' | 'ultra';
 type PlanRow = { id: string; dailyCredits: number; priceUsd: number; ultra: boolean; context: number; session: number };
 type Models = { models: { id: ModelId; name: string; available: boolean }[]; limits: { context: number; session: number }; plans: PlanRow[]; plan: string };
+type Recipe = { name: string; title: string; description: string; own: boolean };
 type Meter = { used: number; limit: number };
 type ToolStepData = {
   kind: 'tool';
@@ -36,7 +39,12 @@ declare global {
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
       credits: () => Promise<any>;
-      send: (text: string, model: ModelId) => Promise<void>;
+      send: (text: string, model: ModelId, choice?: { mode: 'ask' | 'auto'; recipe?: string }) => Promise<void>;
+      recipes: () => Promise<Recipe[]>;
+      readRecipe: (name: string) => Promise<(Recipe & { body: string }) | null>;
+      saveRecipe: (recipe: { name: string; title: string; description: string; body: string }, previousName?: string) => Promise<{ name: string; error?: string }>;
+      deleteRecipe: (name: string) => Promise<{ error?: string }>;
+      openRecipesFolder: () => Promise<unknown>;
       reset: () => Promise<void>;
       onAuth: (listener: (status: Status) => void) => void;
       onAgent: (listener: (event: any) => void) => void;
@@ -116,6 +124,8 @@ const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
   chevron: 'M6 9l6 6 6-6',
   plus: 'M12 5v14M5 12h14',
+  // An arrow pointing the way Arabic is written: from the box toward the conversation.
+  send: 'M12 19V5M5 12l7-7 7 7',
 };
 
 // A menu that hangs under its button and closes when you click anywhere else.
@@ -365,12 +375,16 @@ export function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [models, setModels] = useState<Models | null>(null);
   const [model, setModel] = useState<ModelId>('lite');
-  const [page, setPage] = useState<'chat' | 'plans'>('chat');
+  const [page, setPage] = useState<'chat' | 'plans' | 'account'>('chat');
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
   const [showPreview, setShowPreview] = useState(() => remembered('panel.preview', true));
   const [steps, setSteps] = useState<Step[]>([]);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
+  const [mode, setMode] = useState<'ask' | 'auto'>(() => (remembered('mode.auto', false) ? 'auto' : 'ask'));
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [recipe, setRecipe] = useState<Recipe | null>(null);
+  const [pick, setPick] = useState(0);
   const [context, setContext] = useState<Meter>({ used: 0, limit: 0 });
   const [session, setSession] = useState<Meter & { credits: number }>({ used: 0, limit: 0, credits: 0 });
   const [video, setVideo] = useState('');
@@ -431,6 +445,10 @@ export function App() {
   }, [status?.signedIn]);
 
   useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [steps]);
+  useEffect(() => remember('mode.auto', mode === 'auto'), [mode]);
+  useEffect(() => {
+    if (status?.signedIn) window.heq.recipes().then(setRecipes);
+  }, [status?.signedIn]);
   useEffect(() => remember('panel.files', showFiles), [showFiles]);
   useEffect(() => remember('panel.preview', showPreview), [showPreview]);
 
@@ -449,13 +467,23 @@ export function App() {
   if (!status) return <div className="center muted">…</div>;
   if (!status.signedIn) return <SignIn />;
 
+  // Typing "/" at the start opens the recipes; the rest of the word narrows them down.
+  const slash = input.match(/^\/(\S*)$/);
+  const matches = slash ? recipes.filter((item) => item.name.includes(slash[1]) || item.title.includes(slash[1])) : [];
+  const choose = (item: Recipe) => {
+    setRecipe(item);
+    setInput('');
+    setPick(0);
+  };
+
   const send = () => {
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || slash) return;
     setInput('');
     setBusy(true);
-    setSteps((list) => [...list, { kind: 'user', text }]);
-    window.heq.send(text, model);
+    setSteps((list) => [...list, { kind: 'user', text: recipe ? `/${recipe.name}  ${text}` : text }]);
+    window.heq.send(text, model, { mode, recipe: recipe?.name });
+    setRecipe(null);
   };
 
   const newChat = () => {
@@ -488,6 +516,9 @@ export function App() {
           <button className={page === 'plans' ? 'tab-raised' : ''} onClick={() => setPage('plans')}>
             الخطط
           </button>
+          <button className={page === 'account' ? 'tab-raised' : ''} onClick={() => setPage('account')}>
+            الحساب
+          </button>
         </nav>
         <div className="top-side end">
           <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={28} /><span dir="ltr">{left}</span></span>}>
@@ -505,6 +536,9 @@ export function App() {
             {(close) => (
               <div className="account-menu">
                 <span className="muted small">{status.user?.email}</span>
+                <button className="menu-item" onClick={() => (close(), setPage('account'))}>
+                  إعدادات الحساب والمهارات
+                </button>
                 <button className="menu-item" onClick={() => (close(), setPage('plans'))}>
                   الخطط والأسعار
                 </button>
@@ -522,6 +556,14 @@ export function App() {
 
       {page === 'plans' ? (
         <Plans models={models} usage={usage} />
+      ) : page === 'account' ? (
+        <Account
+          email={status.user?.email}
+          planName={PLAN_NAMES[usage?.plan || 'free'] || usage?.plan || ''}
+          onPlans={() => setPage('plans')}
+          onSignOut={() => window.heq.signOut().then(setStatus)}
+          onSkillsChanged={() => window.heq.recipes().then(setRecipes)}
+        />
       ) : (
         <div className="app" style={{ gridTemplateColumns: `${showFiles ? '250px ' : ''}minmax(0, 1fr)${showPreview ? (site ? ' minmax(380px, 42%)' : ' 320px') : ''}` }}>
           {showFiles && (
@@ -593,7 +635,6 @@ export function App() {
                 <div className="hello">
                   <CoreOrb mode="idle" size={150} followPointer />
                   <Speech text="أنا هجين. احكيلي فكرتك: فيديو لايت موشن أو موقع!" />
-                  <p className="muted small">بسألك قبل كل خطوة، وكل شي بعمله بتشوفه هون.</p>
                   {status.motionReady === false && <p className="error">محرك الرندر مش موجود على هالجهاز.</p>}
                 </div>
               )}
@@ -602,7 +643,7 @@ export function App() {
                   <ToolStep key={step.id} step={step} />
                 ) : (
                   <div key={index} className={`msg ${step.kind}`}>
-                    {step.text}
+                    {step.kind === 'user' ? step.text : <Rich text={step.text} />}
                   </div>
                 )
               )}
@@ -615,21 +656,76 @@ export function App() {
               <div ref={end} />
             </div>
 
-            <footer className="composer glass">
-              <textarea
-                value={input}
-                placeholder="احكي لهجين فكرتك: فيديو أو موقع…"
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault();
-                    send();
-                  }
-                }}
-              />
-              <button className="btn-primary send" disabled={busy || !input.trim()} onClick={send}>
-                إرسال
-              </button>
+            <footer className="composer-wrap">
+              {matches.length > 0 && (
+                <div className="slash-menu glass-strong" role="listbox">
+                  {matches.map((item, index) => (
+                    <button
+                      key={item.name}
+                      role="option"
+                      aria-selected={index === pick}
+                      className={`menu-item ${index === pick ? 'active' : ''}`}
+                      onMouseEnter={() => setPick(index)}
+                      onClick={() => choose(item)}
+                    >
+                      <span className="model-name">
+                        /{item.name} <span className="muted small">{item.title}</span>
+                      </span>
+                      <span className="muted small">{item.description}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="composer-tabs">
+                <div className="mode-switch" role="radiogroup" aria-label="طريقة الشغل">
+                  <button role="radio" aria-checked={mode === 'ask'} className={mode === 'ask' ? 'on' : ''} onClick={() => setMode('ask')}>
+                    يسألني قبل كل خطوة
+                  </button>
+                  <button role="radio" aria-checked={mode === 'auto'} className={mode === 'auto' ? 'on' : ''} onClick={() => setMode('auto')}>
+                    يقرر لحاله
+                  </button>
+                </div>
+                {recipe && (
+                  <span className="recipe-chip">
+                    /{recipe.name}
+                    <button onClick={() => setRecipe(null)} aria-label="شيل المهارة">
+                      <Icon d={ICONS.close} />
+                    </button>
+                  </span>
+                )}
+              </div>
+              <div className="composer">
+                <textarea
+                  value={input}
+                  placeholder={recipe ? `احكيلي فكرتك، وبمشي على مهارة «${recipe.title}»…` : 'احكي لهجين فكرتك، أو اكتب / لتختار مهارة…'}
+                  onChange={(event) => {
+                    setInput(event.target.value);
+                    setPick(0);
+                  }}
+                  onKeyDown={(event) => {
+                    if (matches.length) {
+                      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        setPick((current) => (current + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length);
+                        return;
+                      }
+                      if (event.key === 'Enter' || event.key === 'Tab') {
+                        event.preventDefault();
+                        choose(matches[Math.min(pick, matches.length - 1)]);
+                        return;
+                      }
+                    }
+                    if (event.key === 'Escape' && slash) setInput('');
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      send();
+                    }
+                  }}
+                />
+                <button className="send-icon" disabled={busy || !input.trim() || Boolean(slash)} onClick={send} aria-label="إرسال" title="إرسال">
+                  <Icon d={ICONS.send} />
+                </button>
+              </div>
             </footer>
           </main>
 
