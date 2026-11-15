@@ -263,7 +263,8 @@ function dedupe(keys) {
 
 function introScene(intro) {
   const words = intro.words?.length ? intro.words : ['ARE', 'YOU', 'READY?'];
-  const accent = Number.isInteger(intro.accent) ? intro.accent : words.length - 1;
+  // An accent outside the list (counting from 1, say) falls back to the last word.
+  const accent = Number.isInteger(intro.accent) && intro.accent >= 0 && intro.accent < words.length ? intro.accent : words.length - 1;
   const elements = words.map((word, i) => ({
     ...base,
     type: 'word',
