@@ -226,6 +226,10 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     stage('عم قيس الصوت وحدد وين الكلمات');
     return measureAudio(project, inside(project, args.path), args.text);
   }
+  if (name === 'compose_video') {
+    stage('عم قيس الأصوات وعم رتّب المحطات والكلمات والكاميرا');
+    return require('./compose.cjs').composeVideo(project, args);
+  }
   if (name === 'check_video') {
     stage('عم افحص الترتيب وعم صوّر لقطات من الفيديو');
     return require('./check.cjs').checkVideo(project, inside(project, args.spec), args.seconds);

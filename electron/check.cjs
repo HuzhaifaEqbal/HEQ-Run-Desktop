@@ -59,7 +59,7 @@ function boxAt(el, scene, t) {
   if (inWorld) {
     const view = cameraAt(scene.camera || {}, t, scene.seconds);
     const widest = Math.max(Math.abs(num(scene.camera?.panFrom, 0)), Math.abs(num(scene.camera?.panTo, 0)), ...(scene.camera?.keys || []).map((key) => Math.abs(num(key.pan, 0))));
-    const s = Math.max(num(view.zoom, 1), 1 + (widest * 2) / 100);
+    const s = scene.camera?.world ? num(view.zoom, 1) : Math.max(num(view.zoom, 1), 1 + (widest * 2) / 100);
     box = { x: view.x + num(view.pan, 0) + (box.x - view.x) * s, y: view.y + (box.y - view.y) * s, w: box.w * s, h: box.h * s };
   }
   return box;
@@ -83,7 +83,9 @@ function layoutReport(spec) {
       const visible = (scene.elements || []).filter(
         (el) => SOLID.includes(el.type) && !el.hidden && t >= num(el.at, 0) && t < (el.exitAt !== undefined ? num(el.exitAt, scene.seconds) : scene.seconds) + 0.33
       );
-      const boxes = visible.map((el) => ({ el, box: boxAt(el, scene, t) }));
+      // Things at another station are off screen entirely; they are neither cut nor in the way.
+      const onScreen = (box) => box.x < 100 && box.x + box.w > 0 && box.y < 100 && box.y + box.h > 0;
+      const boxes = visible.map((el) => ({ el, box: boxAt(el, scene, t) })).filter(({ box }) => onScreen(box));
       checked.push({ scene: index + 1, t: Math.round(t * 100) / 100, visible: visible.length });
       for (const { el, box } of boxes) {
         const out = box.x < 2 || box.x + box.w > 98 || box.y < 2 || box.y + box.h > 98;

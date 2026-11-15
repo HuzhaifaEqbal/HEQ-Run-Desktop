@@ -5,6 +5,8 @@ description: كل ما يقدر هجين يكتبه بملف الفيديو: ا�
 ---
 # Engine guide: writing a video file by hand
 
+When the user brings their own recordings and pictures, use compose_video instead of writing the file by hand: it does the layout, timing and camera for you (see the skill إعلان-بملفاتي). Write by hand only for small changes or videos without voices.
+
 A video file is JSON in videos/<name>.json. The frame is 1080 × 1920 (vertical), 30 frames a second. All positions and sizes are in percent of the frame; all times are seconds.
 
 ## Top level
