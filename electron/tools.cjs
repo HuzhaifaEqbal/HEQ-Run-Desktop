@@ -179,6 +179,24 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     fs.writeFileSync(target, content);
     return { written: args.path };
   }
+  if (name === 'edit_file') {
+    const target = inside(project, args.path);
+    if (!fs.existsSync(target)) throw plain(`ما لقيت الملف ${args.path}.`, 'missing file');
+    const content = fs.readFileSync(target, 'utf8');
+    const find = String(args.find ?? '');
+    const count = find ? content.split(find).length - 1 : 0;
+    // Wrong or repeated text is sent back to the model, which reads the file again and retries.
+    if (count !== 1) throw plain(count ? 'النص المطلوب تغييره موجود أكتر من مرة بالملف.' : 'ما لقيت النص المطلوب تغييره بالملف.', `matches: ${count}`);
+    const next = content.replace(find, () => String(args.replace ?? ''));
+    if (Buffer.byteLength(next) > MAX_WRITE) throw plain('الملف رح يصير كبير كتير.', 'too large');
+    fs.writeFileSync(target, next);
+    return { edited: args.path };
+  }
+  if (name === 'preview_site') {
+    const target = inside(project, args.path);
+    if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`ما لقيت صفحة ${args.path}.`, 'missing page');
+    return { site: path.relative(project, target).split(path.sep).join('/') };
+  }
   if (name === 'write_script') return writeScript(args, stage);
   if (name === 'plan_video') return planVideo(project, args, stage);
   if (name === 'render_video') {

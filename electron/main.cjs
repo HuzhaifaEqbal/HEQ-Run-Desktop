@@ -111,6 +111,8 @@ app.whenReady().then(() => {
     return projectState();
   });
   ipcMain.handle('project:reveal', (event, relative) => shell.showItemInFolder(inside(project, relative)));
+  // A finished website opens in the user's own browser; only pages, never programs.
+  ipcMain.handle('project:openPage', (event, relative) => (/\.html?$/i.test(relative) ? shell.openPath(inside(project, relative)) : null));
 
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:send', async (event, text, model) => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CoreOrb } from './CoreOrb';
 
 type Usage = { plan: string; limit: number; used: number; remaining: number; bonus: number };
 type Status = { signedIn: boolean; user?: { email: string; name?: string }; usage?: Usage; motionReady?: boolean };
@@ -30,6 +31,7 @@ declare global {
       project: () => Promise<Project>;
       chooseProject: () => Promise<Project>;
       reveal: (relative: string) => Promise<void>;
+      openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
       send: (text: string, model: ModelId) => Promise<void>;
       reset: () => Promise<void>;
@@ -78,6 +80,24 @@ function remember(key: string, value: boolean) {
   } catch {
     // not saved; the panel still opens and closes
   }
+}
+
+// Hajeen's line writes itself out letter by letter, as on the site.
+function Speech({ text }: { text: string }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    setCount(0);
+    const timer = setInterval(() => setCount((current) => (current >= text.length ? (clearInterval(timer), current) : current + 1)), 24);
+    return () => clearInterval(timer);
+  }, [text]);
+  return (
+    <p className="speech glass-strong" aria-live="polite">
+      <span className="speech-size" aria-hidden>
+        {text}
+      </span>
+      {text.slice(0, count)}
+    </p>
+  );
 }
 
 const Mark = ({ size = 26 }: { size?: number }) => <img src="./logo-mark.png" width={size} height={size} alt="" style={{ transform: 'scale(1.35)' }} />;
@@ -141,6 +161,7 @@ function SignIn() {
   return (
     <div className="signin">
       <div className="glass card">
+        <CoreOrb mode="idle" size={96} followPointer />
         <div className="brand big">
           <Mark size={40} />
           <span>HEQ Run</span>
@@ -255,6 +276,9 @@ export function App() {
   const [context, setContext] = useState<Meter>({ used: 0, limit: 0 });
   const [session, setSession] = useState<Meter & { credits: number }>({ used: 0, limit: 0, credits: 0 });
   const [video, setVideo] = useState('');
+  const [site, setSite] = useState('');
+  const [working, setWorking] = useState(false);
+  const [cheer, setCheer] = useState(false);
   const [now, setNow] = useState(Date.now());
   const end = useRef<HTMLDivElement>(null);
 
@@ -266,6 +290,8 @@ export function App() {
       const patch = (id: string, change: (step: ToolStepData) => Partial<ToolStepData>) =>
         setSteps((list) => list.map((step) => (step.kind === 'tool' && step.id === id ? { ...step, ...change(step) } : step)));
       if (event.type === 'text' || event.type === 'notice') setSteps((list) => [...list, { kind: event.type, text: event.text }]);
+      if (event.type === 'tool') setWorking(true);
+      if (event.type === 'tool_done' || event.type === 'tool_failed') setWorking(false);
       if (event.type === 'tool') setSteps((list) => [...list, { kind: 'tool', id: event.id, name: event.name, args: event.args, state: 'running', stages: [] }]);
       if (event.type === 'stage') patch(event.id, (step) => ({ stages: [...step.stages, event.text] }));
       if (event.type === 'progress') patch(event.id, () => ({ progress: event.progress }));
@@ -273,6 +299,11 @@ export function App() {
         patch(event.id, () => ({ state: 'done', progress: undefined, detail: JSON.stringify(event.result, null, 2).slice(0, 2000) }));
         if (event.result?.video) {
           setVideo(`${event.result.video}?t=${Date.now()}`);
+          setSite('');
+          setShowPreview(true);
+        }
+        if (event.result?.site) {
+          setSite(`${event.result.site}?t=${Date.now()}`);
           setShowPreview(true);
         }
       }
@@ -284,6 +315,11 @@ export function App() {
       }
       if (event.type === 'done' || event.type === 'error') {
         setBusy(false);
+        setWorking(false);
+        if (event.type === 'done') {
+          setCheer(true);
+          setTimeout(() => setCheer(false), 2200);
+        }
         setProject(event.project);
         if (event.type === 'error') setSteps((list) => [...list, { kind: 'stop', text: event.error }]);
       }
@@ -331,6 +367,8 @@ export function App() {
     setSession({ used: 0, limit: 0, credits: 0 });
   };
 
+  // Hajeen thinks while the model answers, works while a tool runs, and smiles when a task ends.
+  const mood = working ? 'generating' : busy ? 'thinking' : cheer ? 'success' : 'idle';
   const modelName = models?.models.find((item) => item.id === model)?.name || 'HEQ Lite';
 
   return (
@@ -387,7 +425,7 @@ export function App() {
       {page === 'plans' ? (
         <Plans models={models} />
       ) : (
-        <div className="app" style={{ gridTemplateColumns: `${showFiles ? '250px ' : ''}minmax(0, 1fr)${showPreview ? ' 320px' : ''}` }}>
+        <div className="app" style={{ gridTemplateColumns: `${showFiles ? '250px ' : ''}minmax(0, 1fr)${showPreview ? (site ? ' minmax(380px, 42%)' : ' 320px') : ''}` }}>
           {showFiles && (
             <aside className="side glass">
               <div className="panel-head">
@@ -404,7 +442,13 @@ export function App() {
                   <button
                     key={file.path}
                     className="file"
-                    onClick={() => (file.path.endsWith('.mp4') ? (setVideo(`${file.path}?t=${Date.now()}`), setShowPreview(true)) : window.heq.reveal(file.path))}
+                    onClick={() =>
+                      file.path.endsWith('.mp4')
+                        ? (setVideo(`${file.path}?t=${Date.now()}`), setSite(''), setShowPreview(true))
+                        : /\.html?$/.test(file.path)
+                          ? (setSite(`${file.path}?t=${Date.now()}`), setShowPreview(true))
+                          : window.heq.reveal(file.path)
+                    }
                   >
                     {file.path}
                   </button>
@@ -416,6 +460,9 @@ export function App() {
 
           <main className="chat">
             <div className="chat-head">
+              <div className="chat-who">
+                <CoreOrb mode={mood} size={34} />
+                <span>هجين</span>
               <Menu label={modelName} className="model-button">
                 {(close) =>
                   (models?.models || []).map((item) => (
@@ -436,6 +483,7 @@ export function App() {
                   ))
                 }
               </Menu>
+              </div>
               <button className="btn-ghost" onClick={newChat} disabled={busy}>
                 <Icon d={ICONS.plus} />
                 محادثة جديدة
@@ -445,10 +493,9 @@ export function App() {
             <div className="steps">
               {!steps.length && (
                 <div className="hello">
-                  <h2>
-                    شو بدك <span className="gradient">نعمل اليوم؟</span>
-                  </h2>
-                  <p className="muted">احكيلي فكرة الفيديو. بسألك قبل كل خطوة، وكل شي بعمله بتشوفه هون.</p>
+                  <CoreOrb mode="idle" size={150} followPointer />
+                  <Speech text="أنا هجين. احكيلي فكرتك: فيديو لايت موشن أو موقع!" />
+                  <p className="muted small">بسألك قبل كل خطوة، وكل شي بعمله بتشوفه هون.</p>
                   {status.motionReady === false && <p className="error">محرك الرندر مش موجود على هالجهاز.</p>}
                 </div>
               )}
@@ -461,14 +508,19 @@ export function App() {
                   </div>
                 )
               )}
-              {busy && <div className="thinking">ثواني…</div>}
+              {busy && (
+                <div className="thinking">
+                  <CoreOrb mode={mood} size={26} />
+                  {working ? 'هجين عم يشتغل…' : 'هجين عم يفكر…'}
+                </div>
+              )}
               <div ref={end} />
             </div>
 
             <footer className="composer glass">
               <textarea
                 value={input}
-                placeholder="احكيلي فكرة الفيديو…"
+                placeholder="احكي لهجين فكرتك: فيديو أو موقع…"
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey) {
@@ -491,7 +543,24 @@ export function App() {
                   <Icon d={ICONS.close} />
                 </button>
               </div>
-              {video ? <video key={video} src={`heq-file://project/${video}`} controls /> : <div className="empty muted">الفيديو بيظهر هون بعد الرندر</div>}
+              {site ? (
+                <>
+                  {/* The site runs with scripts but cut off from the app and the computer. */}
+                  <iframe key={site} className="site" src={`heq-file://project/${site}`} sandbox="allow-scripts allow-forms" title="معاينة الموقع" />
+                  <div className="site-actions">
+                    <button className="btn-ghost" onClick={() => window.heq.openPage(site.split('?')[0])}>
+                      افتح بالمتصفح
+                    </button>
+                    <button className="btn-ghost" onClick={() => setSite('')} disabled={!video}>
+                      رجوع للفيديو
+                    </button>
+                  </div>
+                </>
+              ) : video ? (
+                <video key={video} src={`heq-file://project/${video}`} controls />
+              ) : (
+                <div className="empty muted">الفيديو أو الموقع بيظهر هون</div>
+              )}
               {videos.length > 0 && (
                 <div className="renders">
                   {videos.map((file) => (

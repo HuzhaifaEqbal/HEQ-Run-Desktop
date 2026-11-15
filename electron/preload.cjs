@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('heq', {
   project: () => ipcRenderer.invoke('project:get'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   reveal: (relative) => ipcRenderer.invoke('project:reveal', relative),
+  openPage: (relative) => ipcRenderer.invoke('project:openPage', relative),
   models: () => ipcRenderer.invoke('agent:models'),
   send: (text, model) => ipcRenderer.invoke('agent:send', text, model),
   reset: () => ipcRenderer.invoke('agent:reset'),
