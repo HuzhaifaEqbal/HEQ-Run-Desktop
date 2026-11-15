@@ -11,6 +11,10 @@ const STOPS = {
   context_full: 'المحادثة صارت طويلة كتير على ذاكرة خطتك. ابدأ محادثة جديدة، وملفات المشروع بتضل متل ما هي.',
   offline: 'ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.',
   server: 'السيرفر ما رد هالمرة. استنى دقيقة وجرب كمان مرة.',
+  busy: 'خدمة الذكاء عليها ضغط هلق. استنى دقيقة وجرب كمان مرة، رصيدك ما انخصم.',
+  timeout: 'الرد تأخر كتير هالمرة. جرب كمان مرة، رصيدك ما انخصم.',
+  refused: 'الخدمة ما قبلت الطلب هالمرة. جرب تكتبه بطريقة تانية، وإذا تكرر خبرنا.',
+  empty: 'ما وصلني رد هالمرة. جرب كمان مرة، رصيدك ما انخصم.',
 };
 
 class Stop extends Error {}
@@ -20,7 +24,7 @@ async function step(history, model, session) {
   if (!response) throw new Stop(STOPS.offline);
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
-  const code = response.status === 402 ? 'credits' : data.error;
+  const code = response.status === 402 ? 'credits' : data.error === 'agent_failed' ? data.reason : data.error;
   throw new Stop(STOPS[code] || STOPS.server);
 }
 

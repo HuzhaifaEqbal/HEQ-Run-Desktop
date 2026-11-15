@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
+import { CreditSymbol, PlanBadge } from './CreditSymbol';
+import type { PlanTier } from './brand/creditEngine';
 
 type Usage = { plan: string; limit: number; used: number; remaining: number; bonus: number };
 type Status = { signedIn: boolean; user?: { email: string; name?: string }; usage?: Usage; motionReady?: boolean };
@@ -33,6 +35,7 @@ declare global {
       reveal: (relative: string) => Promise<void>;
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
+      credits: () => Promise<any>;
       send: (text: string, model: ModelId) => Promise<void>;
       reset: () => Promise<void>;
       onAuth: (listener: (status: Status) => void) => void;
@@ -235,28 +238,123 @@ function ToolStep({ step }: { step: ToolStepData }) {
   );
 }
 
-function Plans({ models }: { models: Models | null }) {
+// The same plans page as the site: Hajeen, today's credits, a badge per plan, then what things cost.
+// The desktop adds what only it has: the conversation limits and HEQ Ultra.
+type SitePlan = { id: string; dailyCredits: number; maxVideoSeconds: number; maxImages: number; exportRate: number; watermark: boolean; priceUsd: number; firstMonthUsd?: number };
+type Credits = { usage: Usage | null; plans: SitePlan[]; costs: Record<string, number> };
+const SITE_PLAN_NAMES: Record<string, string> = { free: 'مجانية', pro: 'برو', studio: 'استوديو' };
+const TIERS: Record<string, PlanTier> = { free: 'free', pro: 'pro', studio: 'ultra' };
+
+const Check = () => <Icon d="M5 12l5 5L19 7" />;
+
+function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
+  const [credits, setCredits] = useState<Credits | null>(null);
+  useEffect(() => {
+    window.heq.credits().then(setCredits);
+  }, []);
+  const total = usage ? usage.limit : 0;
+  const percent = usage && total ? Math.round((usage.remaining / total) * 100) : 0;
+  const limitsOf = (id: string) => models?.plans.find((plan) => plan.id === id);
+  const costs = credits
+    ? [
+        { label: 'خطة أو تعديل فيديو', value: credits.costs.videoPlan },
+        { label: 'كتابة نص فيديو', value: credits.costs.videoPlan },
+        { label: 'الرندر على جهازك', value: 0 },
+      ]
+    : [];
+
   return (
-    <div className="page">
-      <h1>الخطط</h1>
-      <p className="muted">كل خطة إلها رصيد يومي، وذاكرة للمحادثة، وحد لاستهلاك كل محادثة. الرندر على جهازك ببلاش دايماً.</p>
-      <div className="plans">
-        {(models?.plans || []).map((plan) => (
-          <div key={plan.id} className={`glass plan ${models?.plan === plan.id ? 'current' : ''}`}>
-            <div className="plan-name">{PLAN_NAMES[plan.id] || plan.id}</div>
-            <div className="plan-price">{plan.priceUsd ? `$${plan.priceUsd} بالشهر` : 'ببلاش'}</div>
-            <ul>
-              <li>{plan.dailyCredits} رصيد كل يوم</li>
-              <li>ذاكرة المحادثة: {tokens(plan.context)} توكن</li>
-              <li>حد كل محادثة: {tokens(plan.session)} توكن</li>
-              <li>HEQ Lite {plan.ultra ? '+ HEQ Ultra' : 'بس'}</li>
-            </ul>
-            {models?.plan === plan.id ? <span className="tag">خطتك الحالية</span> : plan.priceUsd > 0 && <span className="tag soft">الاشتراك بيفتح قريباً</span>}
-          </div>
-        ))}
+    <div className="page plans-page">
+      <div>
+        <h1>
+          اختر <span className="gradient">خطتك</span>
+        </h1>
+        <p className="muted">الرصيد يتجدد كل يوم، وتستخدمه للفيديوهات والمواقع. الرندر على جهازك ببلاش دايماً.</p>
       </div>
+
+      <div className="plans-hajeen">
+        <Speech text="أنا هجين. الرصيد يعني عدد ما نصنعه معاً كل يوم، ويتجدد كل صباح." />
+      </div>
+
+      {usage && (
+        <div className="glass today">
+          <div className="today-row">
+            <span className="today-label">
+              <CreditSymbol state={percent <= 20 ? 'low' : 'idle'} size={40} />
+              رصيدك اليوم
+            </span>
+            <span dir="ltr" className="today-count">
+              {usage.remaining} / {total}
+            </span>
+          </div>
+          <div className="track today-bar">
+            <div style={{ width: `${percent}%` }} />
+          </div>
+          {Boolean(usage.bonus) && (
+            <div className="today-row muted small">
+              <span>رصيد الهدايا، والمجموع {usage.remaining + usage.bonus}</span>
+              <span dir="ltr">{usage.bonus}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="plans">
+        {(credits?.plans || []).map((plan) => {
+          const featured = plan.id === 'pro';
+          const current = (usage?.plan || models?.plan) === plan.id;
+          const limits = limitsOf(plan.id);
+          const features = [
+            `${plan.dailyCredits} رصيد كل يوم`,
+            `فيديو حتى ${plan.maxVideoSeconds} ثانية`,
+            `${plan.maxImages} صور لكل فيديو`,
+            plan.watermark ? 'علامة HEQ Run على الفيديو' : 'بدون علامة مائية',
+            limits ? `ذاكرة المحادثة ${tokens(limits.context)} توكن` : '',
+            limits ? `حد كل محادثة ${tokens(limits.session)} توكن` : '',
+            plan.priceUsd > 0 ? 'HEQ Lite و HEQ Ultra' : 'HEQ Lite',
+          ].filter(Boolean);
+          return (
+            <article key={plan.id} className={`glass plan ${featured ? 'featured' : ''} ${current ? 'current' : ''}`}>
+              {plan.firstMonthUsd && <span className="tab-raised plan-ribbon">أول شهر بنصف السعر</span>}
+              <PlanBadge tier={TIERS[plan.id] || 'free'} size={92} />
+              <h3 className="plan-name">{SITE_PLAN_NAMES[plan.id] || plan.id}</h3>
+              <div className="plan-price" dir="ltr">
+                <b>${plan.firstMonthUsd ?? plan.priceUsd}</b>
+                {plan.firstMonthUsd && <s>${plan.priceUsd}</s>}
+              </div>
+              <p className="muted small">{plan.priceUsd === 0 ? 'بدون بطاقة' : `أول شهر، ثم $${plan.priceUsd} شهرياً`}</p>
+              <ul>
+                {features.map((feature) => (
+                  <li key={feature}>
+                    <Check />
+                    {feature}
+                  </li>
+                ))}
+              </ul>
+              <button type="button" disabled className={featured ? 'btn-primary plan-button' : 'btn-ghost plan-button'}>
+                {current ? 'خطتك الحالية' : 'الاشتراك قريباً'}
+              </button>
+            </article>
+          );
+        })}
+      </div>
+
+      {costs.length > 0 && (
+        <div className="costs">
+          {costs.map((cost) => (
+            <div key={cost.label} className="glass cost">
+              <span className="muted">{cost.label}</span>
+              <span className="cost-value" dir="ltr">
+                {cost.value === 0 ? 'ببلاش' : cost.value}
+                {cost.value !== 0 && <CreditSymbol size={26} />}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="glass note">
-        <b>HEQ Lite</b> {MODEL_INFO.lite}. <b>HEQ Ultra</b> {MODEL_INFO.ultra}.
+        <b>HEQ Lite</b> {MODEL_INFO.lite}. <b>HEQ Ultra</b> {MODEL_INFO.ultra}، ومتاح بالخطط المدفوعة.
       </div>
     </div>
   );
@@ -392,7 +490,7 @@ export function App() {
           </button>
         </nav>
         <div className="top-side end">
-          <Menu label={<span>{left} رصيد</span>}>
+          <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={28} /><span dir="ltr">{left}</span></span>}>
             {() => (
               <div className="usage-menu">
                 <Bar label={`الرصيد: ${left} من ${total}`} value={left} limit={total} left />
@@ -423,7 +521,7 @@ export function App() {
       </header>
 
       {page === 'plans' ? (
-        <Plans models={models} />
+        <Plans models={models} usage={usage} />
       ) : (
         <div className="app" style={{ gridTemplateColumns: `${showFiles ? '250px ' : ''}minmax(0, 1fr)${showPreview ? (site ? ' minmax(380px, 42%)' : ' 320px') : ''}` }}>
           {showFiles && (

@@ -54,7 +54,7 @@ function createWindow() {
     win.webContents.once('did-finish-load', () =>
       setTimeout(async () => {
         // HEQ_CAPTURE_SCRIPT clicks through the page first; HEQ_CAPTURE_WAIT gives it time to finish.
-        if (process.env.HEQ_CAPTURE_SCRIPT) await win.webContents.executeJavaScript(process.env.HEQ_CAPTURE_SCRIPT).catch((error) => console.log('capture script:', error.message));
+        if (process.env.HEQ_CAPTURE_SCRIPT) await win.webContents.executeJavaScript(process.env.HEQ_CAPTURE_SCRIPT).then((result) => result !== undefined && console.log('capture result:', result)).catch((error) => console.log('capture script:', error.message));
         await new Promise((resolve) => setTimeout(resolve, Number(process.env.HEQ_CAPTURE_WAIT) || 0));
         fs.writeFileSync(process.env.HEQ_CAPTURE, (await win.webContents.capturePage()).toPNG());
         app.quit();
@@ -114,6 +114,7 @@ app.whenReady().then(() => {
   // A finished website opens in the user's own browser; only pages, never programs.
   ipcMain.handle('project:openPage', (event, relative) => (/\.html?$/i.test(relative) ? shell.openPath(inside(project, relative)) : null));
 
+  ipcMain.handle('credits:get', () => api('/api/credits').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:send', async (event, text, model) => {
     try {

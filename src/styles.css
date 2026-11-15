@@ -192,3 +192,29 @@ h1, h2 { font-weight: 600; margin: 0; line-height: 1.35; }
 .card canvas { margin-bottom: -6px; }
 .preview iframe.site { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
 .site-actions { display: flex; gap: 8px; margin-top: 10px; }
+
+/* The plans page, drawn like the site's. */
+.plans-page { gap: 20px; }
+.plans-page h1 { font-size: 36px; }
+.plans-hajeen { display: flex; justify-content: center; width: 100%; }
+.today { width: 100%; padding: 18px 20px; }
+.today-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.today-label { display: flex; align-items: center; gap: 8px; color: rgba(255, 255, 255, 0.8); font-size: 14px; }
+.today-count { font-weight: 500; }
+.today-bar { display: flex; width: 100%; height: 12px; padding: 2px; margin: 12px 0 6px; }
+.today-bar > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #9d93ff, #67d6e6); transition: width 0.5s; }
+.plan { position: relative; padding: 24px; border-radius: 28px; align-items: flex-start; }
+.plan.featured { border-color: rgba(157, 147, 255, 0.6); box-shadow: 0 0 60px -18px rgba(157, 147, 255, 0.8); }
+.plan-ribbon { position: absolute; top: -12px; inset-inline-start: 24px; font-size: 12px; padding: 3px 12px; border-radius: 999px; }
+.plan .plan-name { font-size: 18px; font-weight: 500; margin: 6px 0 0; }
+.plan-price { display: flex; align-items: baseline; gap: 8px; color: #fff; }
+.plan-price b { font-size: 36px; font-weight: 700; }
+.plan-price s { font-size: 18px; color: rgba(255, 255, 255, 0.4); }
+.plan ul { list-style: none; padding: 0; margin: 14px 0 0; flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.plan li { display: flex; align-items: center; gap: 10px; font-size: 14px; color: rgba(255, 255, 255, 0.8); }
+.plan li svg { color: #bdb6ff; flex: none; width: 16px; height: 16px; }
+.plan-button { width: 100%; height: 46px; margin-top: 18px; }
+.costs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; width: 100%; }
+.cost { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-radius: 18px; font-size: 14px; }
+.cost-value { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.credit-chip { display: inline-flex; align-items: center; gap: 4px; }

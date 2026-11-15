@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('heq', {
   reveal: (relative) => ipcRenderer.invoke('project:reveal', relative),
   openPage: (relative) => ipcRenderer.invoke('project:openPage', relative),
   models: () => ipcRenderer.invoke('agent:models'),
+  credits: () => ipcRenderer.invoke('credits:get'),
   send: (text, model) => ipcRenderer.invoke('agent:send', text, model),
   reset: () => ipcRenderer.invoke('agent:reset'),
   onAuth: (listener) => ipcRenderer.on('auth:changed', (event, payload) => listener(payload)),

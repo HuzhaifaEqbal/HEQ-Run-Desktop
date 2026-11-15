@@ -1,6 +1,6 @@
 {
   "name": "heq-run-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "HEQ Run Desktop: an agent that makes light motion videos on your own computer.",
   "main": "electron/main.cjs",
