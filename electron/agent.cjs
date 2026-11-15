@@ -26,8 +26,12 @@ async function step(history, model, session) {
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
   const code = response.status === 402 ? 'credits' : data.error === 'agent_failed' ? data.reason : data.error;
+  if (code === 'too_long') return { tooLong: true };
   throw new Stop(STOPS[code] || STOPS.server);
 }
+
+const TOO_LONG =
+  'Note from the app: your last answer was cut off because it was too long for one message, so nothing was done. Write big files in parts: first write_file with the top level and the first scene only, then add each further scene with edit_file (or by reading and writing the file again), one scene per message. Continue now.';
 
 // The model decides and the app acts: each step either answers or asks for tools,
 // which run here on the user's computer before the conversation continues.
@@ -48,15 +52,36 @@ ${recipe.body}` });
   if (last?.role === 'user') last.parts.push(...parts);
   else history.push({ role: 'user', parts });
   const mark = history.length;
+  let nudges = 0;
   try {
     for (let i = 0; i < MAX_STEPS; i++) {
       const data = await step(history, model, session);
+      if (data.tooLong) {
+        if (nudges >= 3) throw new Stop('الملف اللي عم يكتبه هجين طويل كتير لرسالة وحدة. جرب HEQ Ultra أو قسّم الطلب.');
+        nudges++;
+        emit({ type: 'notice', text: 'الرد طلع أطول من المسموح برسالة وحدة، فطلبت من هجين يكتب الملف على أجزاء.' });
+        history[history.length - 1].parts.push({ text: TOO_LONG });
+        continue;
+      }
       history.push(data.content);
       emit({ type: 'usage', usage: data.usage, limits: data.limits, balance: data.balance });
       const said = data.content.parts.map((part) => part.text || '').join('').trim();
       if (said) emit({ type: 'text', text: said });
       const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
-      if (!calls.length) return;
+      if (!calls.length) {
+        // A message that neither acts nor asks usually stopped on a promise ("one moment, writing it now").
+        // The app sends the model back to work, twice at most, so the user is not left waiting on nothing.
+        const asks = /[؟?]/.test(said);
+        if (!asks && nudges < 2 && i < MAX_STEPS - 1) {
+          nudges++;
+          history.push({
+            role: 'user',
+            parts: [{ text: 'Note from the app: your last message neither called a tool nor asked the user anything. If the work is not finished, continue it now with tool calls, starting with the step you just announced. If it is finished, give the final report and end with one question to the user.' }],
+          });
+          continue;
+        }
+        return;
+      }
 
       const results = [];
       const pictures = [];
