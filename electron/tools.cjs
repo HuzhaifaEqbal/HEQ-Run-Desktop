@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { SERVER, MOTION_DIR } = require('./config.cjs');
+const { SERVER, MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
 const { api } = require('./session.cjs');
 
 const MAX_READ = 200 * 1024;
@@ -130,7 +130,7 @@ function renderVideo(project, { spec }, onProgress, stage = () => undefined) {
     const started = Date.now();
     const child = spawn(
       process.execPath,
-      [path.join(MOTION_DIR, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'), 'render', 'src/index.ts', 'HeqMotion', output, `--props=${props}`, '--codec=h264', '--crf=20', '--x264-preset=veryfast', '--concurrency=4'],
+      [path.join(MOTION_DIR, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'), 'render', MOTION_ENTRY, 'HeqMotion', output, `--props=${props}`, '--codec=h264', '--crf=20', '--x264-preset=veryfast', '--concurrency=4'],
       // Electron runs the Remotion command line as plain Node.
       { cwd: MOTION_DIR, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
     );
