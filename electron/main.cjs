@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require('electron');
@@ -13,6 +14,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'heq-file', privileges: { standa
 let win = null;
 let project = process.env.HEQ_PROJECT || path.join(app.getPath('documents'), 'HEQ Run', 'My first project');
 let history = [];
+// Each conversation has its own id, so the server can hold it to the plan's token limit.
+let session = randomUUID();
+const newConversation = () => {
+  history = [];
+  session = randomUUID();
+};
 let polling = null;
 
 const send = (channel, payload) => win?.webContents.send(channel, payload);
@@ -46,6 +53,9 @@ function createWindow() {
   if (process.env.HEQ_CAPTURE) {
     win.webContents.once('did-finish-load', () =>
       setTimeout(async () => {
+        // HEQ_CAPTURE_SCRIPT clicks through the page first; HEQ_CAPTURE_WAIT gives it time to finish.
+        if (process.env.HEQ_CAPTURE_SCRIPT) await win.webContents.executeJavaScript(process.env.HEQ_CAPTURE_SCRIPT).catch((error) => console.log('capture script:', error.message));
+        await new Promise((resolve) => setTimeout(resolve, Number(process.env.HEQ_CAPTURE_WAIT) || 0));
         fs.writeFileSync(process.env.HEQ_CAPTURE, (await win.webContents.capturePage()).toPNG());
         app.quit();
       }, 4000)
@@ -87,7 +97,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle('auth:signout', () => {
     clearToken();
-    history = [];
+    newConversation();
     return { signedIn: false };
   });
 
@@ -96,23 +106,23 @@ app.whenReady().then(() => {
     const picked = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: project });
     if (!picked.canceled && picked.filePaths[0]) {
       project = picked.filePaths[0];
-      history = [];
+      newConversation();
     }
     return projectState();
   });
   ipcMain.handle('project:reveal', (event, relative) => shell.showItemInFolder(inside(project, relative)));
 
-  ipcMain.handle('agent:send', async (event, text) => {
+  ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
+  ipcMain.handle('agent:send', async (event, text, model) => {
     try {
-      await runAgent(history, String(text).slice(0, 8000), project, (payload) => send('agent:event', payload));
+      const options = { model: model === 'ultra' ? 'ultra' : 'lite', session };
+      await runAgent(history, String(text).slice(0, 8000), project, options, (payload) => send('agent:event', payload));
       send('agent:event', { type: 'done', project: projectState() });
     } catch (error) {
       send('agent:event', { type: 'error', error: error.message, project: projectState() });
     }
   });
-  ipcMain.handle('agent:reset', () => {
-    history = [];
-  });
+  ipcMain.handle('agent:reset', newConversation);
 
   createWindow();
 });

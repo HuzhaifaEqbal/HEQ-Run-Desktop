@@ -30,21 +30,40 @@ function listFiles(project) {
   return files;
 }
 
+// A failure the user can read: `message` in plain words, `detail` kept for whoever wants to look closer.
+function plain(message, detail) {
+  const error = new Error(message);
+  error.detail = detail;
+  return error;
+}
+
 async function json(response) {
+  if (!response) throw plain('ما قدرت أوصل للسيرفر. تأكد إن النت شغال.', 'network');
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-  return data;
+  if (response.ok) return data;
+  if (response.status === 402) throw plain('رصيدك ما بيكفي لتخطيط فيديو جديد اليوم.', data.error);
+  if (response.status === 429) throw plain('طلبت كتير بوقت قصير. استنى دقيقة وجرب.', data.error);
+  throw plain('السيرفر ما قدر يخطط الفيديو هالمرة.', data.error || `HTTP ${response.status}`);
+}
+
+// Turns the renderer's log into what happened, in words the user understands.
+function explainRender(log) {
+  if (/timed? ?out|timeout|Failed to launch|browser/i.test(log)) return 'جهازك كان مضغوط وما لحق يفتح أداة الرندر بالوقت.';
+  if (/ENOSPC|no space/i.test(log)) return 'المساحة على جهازك خلصت. فضّي شوية مساحة وجرب.';
+  if (/fetch|ECONNREFUSED|ENOTFOUND|404|network/i.test(log)) return 'ما قدرت جيب صورة أو صوت من السيرفر. تأكد إن النت شغال.';
+  if (/ENOENT/i.test(log)) return 'محرك الرندر مش موجود على هالجهاز.';
+  return 'صار خطأ بالرندر.';
 }
 
 async function planVideo(project, { idea, seconds, name }) {
   const length = [30, 60, 90, 120].includes(Number(seconds)) ? Number(seconds) : 30;
   const slug = String(name || 'video').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'video';
-  const script = await json(await api('/api/motion/script', { method: 'POST', body: JSON.stringify({ prompt: idea, language: 'ar', seconds: length }) }));
+  const script = await json(await api('/api/motion/script', { method: 'POST', body: JSON.stringify({ prompt: idea, language: 'ar', seconds: length }) }).catch(() => null));
   const plan = await json(
     await api('/api/motion/plan', {
       method: 'POST',
       body: JSON.stringify({ prompt: idea, language: 'ar', look: 'free', seconds: length, cast: 2, script: script.shots, videoId: randomUUID() }),
-    })
+    }).catch(() => null)
   );
   const file = `videos/${slug}.json`;
   const target = inside(project, file);
@@ -70,7 +89,7 @@ const absolute = (spec) => {
 function renderVideo(project, { spec }, onProgress) {
   return new Promise((resolve, reject) => {
     const source = inside(project, spec);
-    if (!fs.existsSync(source)) return reject(new Error(`No spec at ${spec}.`));
+    if (!fs.existsSync(source)) return reject(plain(`ما لقيت ملف الفيديو ${spec}.`, 'missing spec'));
     const name = path.basename(source, '.json');
     const props = path.join(project, '.heq', `${name}.props.json`);
     const output = inside(project, `renders/${name}.mp4`);
@@ -96,20 +115,20 @@ function renderVideo(project, { spec }, onProgress) {
     };
     child.stdout.on('data', read);
     child.stderr.on('data', read);
-    child.on('error', reject);
+    child.on('error', (error) => reject(plain(explainRender(error.message), error.message)));
     child.on('exit', (code) => {
       if (code === 0) resolve({ video: `renders/${name}.mp4`, renderSeconds: Math.round((Date.now() - started) / 1000) });
       else {
         // The first error line says what went wrong; the stack after it rarely helps.
         const lines = log.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-        const reason = lines.find((line) => /error/i.test(line)) || lines.slice(-3).join(' ');
-        reject(new Error(reason || `Render stopped with code ${code}.`));
+        const reason = lines.find((line) => /error/i.test(line)) || lines.slice(-3).join(' ') || `code ${code}`;
+        reject(plain(explainRender(log), reason));
       }
     });
   });
 }
 
-async function runTool(project, name, args, onProgress) {
+async function runTool(project, name, args, { onProgress = () => undefined, notify = () => undefined } = {}) {
   if (name === 'list_project_files') return { files: listFiles(project) };
   if (name === 'read_file') {
     const target = inside(project, args.path);
@@ -129,8 +148,15 @@ async function runTool(project, name, args, onProgress) {
     // On a busy computer the render browser can be slow to start the first time, so one failure gets a second try.
     try {
       return await renderVideo(project, args, onProgress);
-    } catch {
-      return renderVideo(project, args, onProgress);
+    } catch (error) {
+      if (/ما لقيت|مش موجود|المساحة/.test(error.message)) throw error;
+      notify(`${error.message} رح استنى 10 ثواني حتى يرتاح الجهاز، وبعدين بعيد الرندر.`);
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+      try {
+        return await renderVideo(project, args, onProgress);
+      } catch (again) {
+        throw plain(`${again.message} حاولت مرتين وما زبط. سكّر البرامج التقيلة وجرب كمان مرة.`, again.detail);
+      }
     }
   }
   throw new Error(`Unknown tool ${name}.`);

@@ -3,40 +3,74 @@ const { runTool } = require('./tools.cjs');
 
 const MAX_STEPS = 12;
 
+// What the user reads when a step cannot go on: what happened and what to do, without technical words.
+const STOPS = {
+  credits: 'خلص رصيدك لليوم. بيتجدد لحاله بعد منتصف الليل، أو فيك ترقّي خطتك من صفحة الخطط.',
+  ultra_paid: 'HEQ Ultra متاح بالخطط المدفوعة بس. رجعت لـ HEQ Lite، أو شوف صفحة الخطط.',
+  session_limit: 'هالمحادثة وصلت للحد تبع خطتك. ابدأ محادثة جديدة من زر "محادثة جديدة" وبنكمل من هونيك.',
+  context_full: 'المحادثة صارت طويلة كتير على ذاكرة خطتك. ابدأ محادثة جديدة، وملفات المشروع بتضل متل ما هي.',
+  offline: 'ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.',
+  server: 'السيرفر ما رد هالمرة. استنى دقيقة وجرب كمان مرة.',
+};
+
+class Stop extends Error {}
+
+async function step(history, model, session) {
+  const response = await api('/api/agent/turn', { method: 'POST', body: JSON.stringify({ contents: history, model, session }) }).catch(() => null);
+  if (!response) throw new Stop(STOPS.offline);
+  const data = await response.json().catch(() => ({}));
+  if (response.ok) return data;
+  const code = response.status === 402 ? 'credits' : data.error;
+  throw new Stop(STOPS[code] || STOPS.server);
+}
+
 // The model decides and the app acts: each step either answers or asks for tools,
 // which run here on the user's computer before the conversation continues.
-async function runAgent(history, text, project, emit) {
-  history.push({ role: 'user', parts: [{ text }] });
-  for (let step = 0; step < MAX_STEPS; step++) {
-    const response = await api('/api/agent/turn', { method: 'POST', body: JSON.stringify({ contents: history }) });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      history.pop();
-      throw new Error(response.status === 402 ? 'credits' : data.error || `HTTP ${response.status}`);
-    }
-    history.push(data.content);
-    emit({ type: 'usage', usage: data.usage, balance: data.balance });
-    const said = data.content.parts.map((part) => part.text || '').join('').trim();
-    if (said) emit({ type: 'text', text: said });
-    const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
-    if (!calls.length) return;
+async function runAgent(history, text, project, { model, session }, emit) {
+  // After a stop mid-task the last turn may already be the user's (tool results); the new words join it.
+  const last = history[history.length - 1];
+  if (last?.role === 'user') last.parts.push({ text });
+  else history.push({ role: 'user', parts: [{ text }] });
+  const mark = history.length;
+  try {
+    for (let i = 0; i < MAX_STEPS; i++) {
+      const data = await step(history, model, session);
+      history.push(data.content);
+      emit({ type: 'usage', usage: data.usage, limits: data.limits, balance: data.balance });
+      const said = data.content.parts.map((part) => part.text || '').join('').trim();
+      if (said) emit({ type: 'text', text: said });
+      const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
+      if (!calls.length) return;
 
-    const results = [];
-    for (const call of calls) {
-      const id = `${Date.now()}-${Math.random()}`;
-      emit({ type: 'tool', id, name: call.name, args: call.args || {} });
-      try {
-        const result = await runTool(project, call.name, call.args || {}, (progress) => emit({ type: 'progress', id, progress }));
-        emit({ type: 'tool_done', id, result });
-        results.push({ functionResponse: { name: call.name, response: { result } } });
-      } catch (error) {
-        emit({ type: 'tool_failed', id, error: error.message });
-        results.push({ functionResponse: { name: call.name, response: { error: error.message } } });
+      const results = [];
+      for (const call of calls) {
+        const id = `${Date.now()}-${Math.random()}`;
+        emit({ type: 'tool', id, name: call.name, args: call.args || {} });
+        try {
+          const result = await runTool(project, call.name, call.args || {}, {
+            onProgress: (progress) => emit({ type: 'progress', id, progress }),
+            notify: (message) => emit({ type: 'notice', text: message }),
+          });
+          emit({ type: 'tool_done', id, result });
+          results.push({ functionResponse: { name: call.name, response: { result } } });
+        } catch (error) {
+          emit({ type: 'tool_failed', id, error: error.message, detail: error.detail });
+          results.push({ functionResponse: { name: call.name, response: { error: error.message } } });
+        }
       }
+      history.push({ role: 'user', parts: results });
     }
-    history.push({ role: 'user', parts: results });
+    emit({ type: 'notice', text: 'وقفت هون لأن المهمة طالت كتير بخطوة وحدة. اكتب "كمّل" وبتابع من وين وقفت.' });
+  } catch (error) {
+    // A step that never reached the model leaves no trace, so the user can simply send again.
+    if (history.length === mark) {
+      const turn = history[mark - 1];
+      if (turn.parts.length > 1) turn.parts.pop();
+      else history.pop();
+    }
+    if (error instanceof Stop) throw error;
+    throw new Stop(STOPS.server);
   }
-  emit({ type: 'text', text: 'توقفت هنا لأن المهمة طالت. اكتب "أكمل" لأتابع.' });
 }
 
 module.exports = { runAgent };
