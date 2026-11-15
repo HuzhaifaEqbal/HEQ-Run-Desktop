@@ -50,6 +50,7 @@ async function runAgent(history, text, project, { model, session }, emit) {
           const result = await runTool(project, call.name, call.args || {}, {
             onProgress: (progress) => emit({ type: 'progress', id, progress }),
             notify: (message) => emit({ type: 'notice', text: message }),
+            onStage: (text) => emit({ type: 'stage', id, text }),
           });
           emit({ type: 'tool_done', id, result });
           results.push({ functionResponse: { name: call.name, response: { result } } });

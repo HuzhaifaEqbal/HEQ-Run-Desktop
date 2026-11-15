@@ -55,21 +55,44 @@ function explainRender(log) {
   return 'صار خطأ بالرندر.';
 }
 
-async function planVideo(project, { idea, seconds, name }) {
-  const length = [30, 60, 90, 120].includes(Number(seconds)) ? Number(seconds) : 30;
+const lengthOf = (seconds) => ([30, 60, 90, 120].includes(Number(seconds)) ? Number(seconds) : 30);
+
+async function writeScript({ idea, seconds, dialect }, stage) {
+  stage('عم اكتب النص');
+  // The lines follow the user's own dialect, never a mix.
+  const prompt = dialect ? `${idea}\n\nWrite every line in ${String(dialect).slice(0, 60)} dialect only, the way people speak it; do not mix dialects.` : idea;
+  const language = /english/i.test(String(dialect || '')) ? 'en' : 'ar';
+  const script = await json(
+    await api('/api/motion/script', { method: 'POST', body: JSON.stringify({ prompt, language, seconds: lengthOf(seconds) }) }).catch(() => null)
+  );
+  return { seconds: script.seconds, lines: script.shots };
+}
+
+async function planVideo(project, { idea, seconds, name, script }, stage) {
+  const length = lengthOf(seconds);
   const slug = String(name || 'video').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'video';
-  const script = await json(await api('/api/motion/script', { method: 'POST', body: JSON.stringify({ prompt: idea, language: 'ar', seconds: length }) }).catch(() => null));
+  // The lines the user approved go in as they are; only without them does the server write its own.
+  let lines = (Array.isArray(script) ? script : [])
+    .map((line) => ({ text: String(line?.text || '').trim(), seconds: Number(line?.seconds) || 0 }))
+    .filter((line) => line.text);
+  if (!lines.length) lines = (await writeScript({ idea, seconds: length }, stage)).lines;
+  stage('عم وزّع اللقطات والشخصيات والكاميرا');
   const plan = await json(
     await api('/api/motion/plan', {
       method: 'POST',
-      body: JSON.stringify({ prompt: idea, language: 'ar', look: 'free', seconds: length, cast: 2, script: script.shots, videoId: randomUUID() }),
+      body: JSON.stringify({ prompt: idea, language: 'ar', look: 'free', seconds: length, cast: 2, script: lines, videoId: randomUUID() }),
     }).catch(() => null)
   );
+  stage('عم احفظ ملف الفيديو');
   const file = `videos/${slug}.json`;
   const target = inside(project, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify(plan.spec, null, 2));
-  return { saved: file, shots: plan.spec.scenes.length, seconds: plan.spec.scenes.reduce((sum, scene) => sum + scene.seconds, 0) };
+  return {
+    saved: file,
+    seconds: plan.spec.scenes.reduce((sum, scene) => sum + scene.seconds, 0),
+    shots: plan.spec.scenes.map((scene) => ({ seconds: scene.seconds, text: scene.text || '' })),
+  };
 }
 
 // Images and voices live on the server, so the local renderer fetches them from there.
@@ -86,7 +109,15 @@ const absolute = (spec) => {
   };
 };
 
-function renderVideo(project, { spec }, onProgress) {
+// What the renderer is doing right now, read from its log, in the user's words.
+const RENDER_STAGES = [
+  [/Bundling/, 'عم جهّز الفيديو للرندر'],
+  [/Getting composition|Composition/, 'عم افتح أداة الرندر'],
+  [/Rendered \d+\/\d+/, 'عم ارسم اللقطات'],
+  [/Encoded|Stitching|Encoding/, 'عم احفظ الفيديو'],
+];
+
+function renderVideo(project, { spec }, onProgress, stage = () => undefined) {
   return new Promise((resolve, reject) => {
     const source = inside(project, spec);
     if (!fs.existsSync(source)) return reject(plain(`ما لقيت ملف الفيديو ${spec}.`, 'missing spec'));
@@ -110,6 +141,8 @@ function renderVideo(project, { spec }, onProgress) {
       const text = chunk.toString();
       fs.appendFileSync(logFile, text);
       log = (log + text).slice(-4000);
+      const now = RENDER_STAGES.filter(([pattern]) => pattern.test(text)).pop();
+      if (now) stage(now[1]);
       const done = [...text.matchAll(/Rendered (\d+)\/(\d+)/g)].pop();
       if (done) onProgress(Number(done[1]) / Number(done[2]));
     };
@@ -128,7 +161,10 @@ function renderVideo(project, { spec }, onProgress) {
   });
 }
 
-async function runTool(project, name, args, { onProgress = () => undefined, notify = () => undefined } = {}) {
+async function runTool(project, name, args, { onProgress = () => undefined, notify = () => undefined, onStage = () => undefined } = {}) {
+  // The same stage is reported once, so the chat shows each change and not a stream of repeats.
+  let last = '';
+  const stage = (text) => text !== last && onStage((last = text));
   if (name === 'list_project_files') return { files: listFiles(project) };
   if (name === 'read_file') {
     const target = inside(project, args.path);
@@ -143,17 +179,19 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     fs.writeFileSync(target, content);
     return { written: args.path };
   }
-  if (name === 'plan_video') return planVideo(project, args);
+  if (name === 'write_script') return writeScript(args, stage);
+  if (name === 'plan_video') return planVideo(project, args, stage);
   if (name === 'render_video') {
     // On a busy computer the render browser can be slow to start the first time, so one failure gets a second try.
     try {
-      return await renderVideo(project, args, onProgress);
+      return await renderVideo(project, args, onProgress, stage);
     } catch (error) {
       if (/ما لقيت|مش موجود|المساحة/.test(error.message)) throw error;
       notify(`${error.message} رح استنى 10 ثواني حتى يرتاح الجهاز، وبعدين بعيد الرندر.`);
+      stage('عم استنى الجهاز يرتاح');
       await new Promise((resolve) => setTimeout(resolve, 10_000));
       try {
-        return await renderVideo(project, args, onProgress);
+        return await renderVideo(project, args, onProgress, stage);
       } catch (again) {
         throw plain(`${again.message} حاولت مرتين وما زبط. سكّر البرامج التقيلة وجرب كمان مرة.`, again.detail);
       }
