@@ -8,6 +8,7 @@ const { app, BrowserWindow, dialog, ipcMain, net, protocol, session: electronSes
 const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
 const { inside, listFiles, runTool } = require('./tools.cjs');
+const { extractVideoFrames } = require('./media.cjs');
 const { runAgent } = require('./agent.cjs');
 const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow } = require('./browser.cjs');
 const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
@@ -314,15 +315,16 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('project:pickAttachments', async () => {
     const picked = await dialog.showOpenDialog(win, {
-      title: 'إرفاق صور أو ملفات للمحادثة',
+      title: 'إرفاق صور أو فيديو أو ملفات للمحادثة',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'الصور والملفات', extensions: ['png', 'jpg', 'jpeg', 'webp', 'txt', 'md', 'json', 'js', 'ts', 'tsx', 'jsx', 'css', 'html', 'py', 'sql', 'yml', 'yaml', 'csv', 'log', 'mp3', 'wav', 'mp4'] },
+        { name: 'الصور والفيديو والملفات', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'm4v', 'mkv', 'txt', 'md', 'json', 'js', 'ts', 'tsx', 'jsx', 'css', 'html', 'py', 'sql', 'yml', 'yaml', 'csv', 'log', 'mp3', 'wav'] },
         { name: 'جميع الملفات', extensions: ['*'] },
       ],
     });
     if (picked.canceled || !picked.filePaths?.length) return [];
     const IMAGE_MIMES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+    const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.mkv', '.avi']);
     const TEXT_EXTS = new Set(['.txt', '.md', '.json', '.js', '.cjs', '.mjs', '.ts', '.tsx', '.jsx', '.css', '.scss', '.html', '.htm', '.py', '.sql', '.yml', '.yaml', '.csv', '.log', '.env', '.sh', '.ps1']);
     const items = [];
     for (const fullPath of picked.filePaths.slice(0, 6)) {
@@ -340,6 +342,29 @@ app.whenReady().then(() => {
             mimeType: IMAGE_MIMES[ext],
             dataBase64: base64,
             previewUrl: `data:${IMAGE_MIMES[ext]};base64,${base64}`,
+          });
+        } else if (VIDEO_EXTS.has(ext) && stat.size <= 300 * 1024 * 1024) {
+          // Copy video into project/assets/uploads AND extract key frames locally on the user's PC!
+          const uploadDir = path.join(project, 'assets', 'uploads');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          const dst = path.join(uploadDir, name);
+          try {
+            if (path.resolve(fullPath) !== path.resolve(dst)) fs.copyFileSync(fullPath, dst);
+          } catch {}
+          const relPath = fs.existsSync(dst) ? path.relative(project, dst).split(path.sep).join('/') : '';
+          const extracted = await extractVideoFrames(fullPath, { count: 6 });
+          const firstFrame = extracted.frames[0]?.data;
+          items.push({
+            id: randomUUID(),
+            kind: 'video',
+            name,
+            size: stat.size,
+            durationSeconds: extracted.durationSeconds,
+            width: extracted.width,
+            height: extracted.height,
+            projectPath: relPath || undefined,
+            previewUrl: firstFrame ? `data:image/jpeg;base64,${firstFrame}` : undefined,
+            frames: extracted.frames,
           });
         } else if (TEXT_EXTS.has(ext) && stat.size <= 120_000) {
           items.push({

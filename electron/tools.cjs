@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { SERVER, MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
 const { api } = require('./session.cjs');
-const { importFiles, measureAudio, serveProject, localSources } = require('./media.cjs');
+const { importFiles, measureAudio, serveProject, localSources, extractVideoFrames } = require('./media.cjs');
 
 const MAX_READ = 300 * 1024;
 const MAX_WRITE = 800 * 1024;
@@ -625,6 +625,23 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
   if (name === 'check_video') {
     stage('جارٍ فحص التخطيط والتقاط إطارات المراجعة');
     return require('./check.cjs').checkVideo(project, inside(project, args.spec), args.seconds);
+  }
+  if (name === 'inspect_video_file') {
+    const target = inside(project, args.path);
+    if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      throw plain(`تعذر العثور على ملف الفيديو ${args.path}.`, 'missing_video');
+    }
+    stage('يقص لقطات الفيديو محلياً على جهازك لتحليلها');
+    const extracted = await extractVideoFrames(target, { count: args.count || 6 });
+    return {
+      path: args.path,
+      durationSeconds: extracted.durationSeconds,
+      width: extracted.width,
+      height: extracted.height,
+      frameCount: extracted.frames.length,
+      timestamps: extracted.frames.map((f) => f.second),
+      pictures: extracted.frames,
+    };
   }
   if (name === 'read_skill') {
     const skill = require('./recipes.cjs').readRecipe(String(args.name || '').replace(/^\/+/, ''));

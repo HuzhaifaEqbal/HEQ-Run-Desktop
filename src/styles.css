@@ -636,6 +636,11 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
 .msg-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .msg-att-img { width: 64px; height: 64px; border-radius: 9px; object-fit: cover; border: 1px solid rgba(255, 255, 255, 0.22); }
 .msg-att-file { font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 3px 9px; border-radius: 8px; background: rgba(255, 255, 255, 0.14); color: #fff; }
+.msg-att-video { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 6px 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); }
+.msg-att-video-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.msg-att-video-meta { font-size: 10.5px; color: rgba(255, 255, 255, 0.72); }
+.msg-video-strip { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
+.msg-video-frame { width: 52px; height: 52px; border-radius: 6px; object-fit: cover; flex: none; border: 1px solid rgba(255, 255, 255, 0.22); }
 
 /* End Panel: Overview / Preview / Browser / Terminal / Tasks Card (Slim 300px default like Antigravity Overview, resizable!) */
 .inspector {

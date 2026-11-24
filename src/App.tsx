@@ -61,9 +61,10 @@ type PendingCommandRequest = {
   cwd?: string;
   risk: 'safe' | 'standard' | 'dangerous';
 };
+type VideoFrameItem = { second: number; mimeType?: string; data: string };
 type AttachmentItem = {
   id: string;
-  kind: 'image' | 'file';
+  kind: 'image' | 'video' | 'file';
   name: string;
   size?: number;
   mimeType?: string;
@@ -71,6 +72,10 @@ type AttachmentItem = {
   previewUrl?: string;
   textContent?: string;
   projectPath?: string;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  frames?: VideoFrameItem[];
 };
 type FileItem = { path: string; bytes: number };
 type Project = { dir: string; name: string; files: FileItem[] };
@@ -226,6 +231,7 @@ const TOOL_NAMES: Record<string, string> = {
   plan_video: 'تخطيط مشاهد الفيديو',
   compose_video: 'تنسيق الفيديو والصوت',
   check_video: 'فحص جودة الإطارات',
+  inspect_video_file: 'قص وقراءة لقطات الفيديو',
   render_video: 'تصدير الفيديو محلياً',
   import_files: 'استيراد ملفات خارجية',
   measure_audio: 'تحليل الصوت والتوقيت',
@@ -257,6 +263,7 @@ const LIVE_TOOL_VERBS: Record<string, string> = {
   plan_video: 'يخطّط مشاهد الفيديو…',
   compose_video: 'ينسّق الفيديو والصوت…',
   check_video: 'يفحص الإطارات…',
+  inspect_video_file: 'يقص لقطات الفيديو على جهازك ويقرأها…',
   render_video: 'يصدّر الفيديو على جهازك…',
   publish_to_heq_link: 'يجهّز المنشور للمراجعة…',
 };
@@ -1273,11 +1280,94 @@ export function App() {
     }
   }, []);
 
+  const extractBrowserVideoFrames = async (file: File, count = 6): Promise<{ durationSeconds: number; width: number; height: number; frames: VideoFrameItem[] }> => {
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const vid = document.createElement('video');
+      vid.preload = 'metadata';
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.src = objUrl;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('video_meta_timeout')), 8000);
+        vid.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        vid.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('video_load_error'));
+        };
+      });
+
+      const durationSeconds = Math.round((Number.isFinite(vid.duration) ? vid.duration : 0) * 100) / 100;
+      const origW = vid.videoWidth || 640;
+      const origH = vid.videoHeight || 360;
+      const scale = Math.min(1, 640 / Math.max(origW, origH, 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(2, Math.round(origW * scale));
+      canvas.height = Math.max(2, Math.round(origH * scale));
+      const ctx = canvas.getContext('2d');
+
+      const effectiveDur = durationSeconds > 0.2 ? durationSeconds : 6;
+      const timestamps: number[] = [];
+      for (let i = 0; i < count; i++) {
+        const ratio = count === 1 ? 0.25 : 0.06 + (i / (count - 1)) * 0.86;
+        const t = Math.max(0, Math.min(effectiveDur - 0.05, Math.round(effectiveDur * ratio * 100) / 100));
+        if (!timestamps.includes(t)) timestamps.push(t);
+      }
+
+      const frames: VideoFrameItem[] = [];
+      for (const sec of timestamps) {
+        try {
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 1800);
+            vid.onseeked = () => {
+              clearTimeout(t);
+              resolve();
+            };
+            vid.currentTime = sec;
+          });
+          if (ctx) {
+            ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+            const comma = dataUrl.indexOf(',');
+            if (comma >= 0) {
+              frames.push({ second: sec, mimeType: 'image/jpeg', data: dataUrl.slice(comma + 1) });
+            }
+          }
+        } catch {}
+      }
+      return { durationSeconds, width: origW, height: origH, frames };
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  };
+
   const readBrowserFiles = async (fileList: FileList | File[]) => {
     const arr = Array.from(fileList).slice(0, 6 - attachments.length);
     const next: AttachmentItem[] = [];
     for (const file of arr) {
-      if (file.type.startsWith('image/') && file.size <= 2_000_000) {
+      const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|mkv)$/i.test(file.name);
+      if (isVideo && file.size <= 300_000_000) {
+        try {
+          const extracted = await extractBrowserVideoFrames(file, 6);
+          if (extracted.frames.length > 0) {
+            next.push({
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'video',
+              name: file.name || 'video.mp4',
+              size: file.size,
+              durationSeconds: extracted.durationSeconds,
+              width: extracted.width,
+              height: extracted.height,
+              previewUrl: `data:image/jpeg;base64,${extracted.frames[0].data}`,
+              frames: extracted.frames,
+            });
+          }
+        } catch {}
+      } else if (file.type.startsWith('image/') && file.size <= 2_000_000) {
         const dataUrl = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || ''));
@@ -1883,6 +1973,29 @@ export function App() {
                         {step.attachments.map((att) =>
                           att.kind === 'image' && att.previewUrl ? (
                             <img key={att.id} src={att.previewUrl} alt={att.name} className="msg-att-img" />
+                          ) : att.kind === 'video' ? (
+                            <div key={att.id} className="msg-att-video">
+                              <div className="msg-att-video-head">
+                                <span className="msg-att-file" dir="ltr">🎬 {att.name}</span>
+                                <span className="msg-att-video-meta">
+                                  {att.durationSeconds ? `${Math.round(att.durationSeconds)}s · ` : ''}
+                                  {att.frames?.length || 0} لقطات مقصوصة محلياً
+                                </span>
+                              </div>
+                              {att.frames && att.frames.length > 0 && (
+                                <div className="msg-video-strip">
+                                  {att.frames.slice(0, 6).map((fr, fIdx) => (
+                                    <img
+                                      key={fIdx}
+                                      src={`data:${fr.mimeType || 'image/jpeg'};base64,${fr.data}`}
+                                      alt={`${att.name} @ ${fr.second}s`}
+                                      title={`${fr.second}s`}
+                                      className="msg-video-frame"
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             <span key={att.id} className="msg-att-file" dir="ltr">
                               {att.name}
@@ -2117,12 +2230,18 @@ export function App() {
                   )}
 
                   {attachments.map((att) =>
-                    att.kind === 'image' && att.previewUrl ? (
+                    (att.kind === 'image' || att.kind === 'video') && att.previewUrl ? (
                       <span key={att.id} className="att-chip is-image">
                         <img src={att.previewUrl} alt={att.name} className="att-thumb" />
                         <span className="att-info">
                           <span className="att-name" dir="ltr">{att.name}</span>
-                          {att.size ? <span className="att-size" dir="ltr">{formatBytes(att.size)}</span> : null}
+                          <span className="att-size">
+                            {att.kind === 'video'
+                              ? `${att.durationSeconds ? `${Math.round(att.durationSeconds)}s • ` : ''}${att.frames?.length || 0} لقطات`
+                              : att.size
+                              ? formatBytes(att.size)
+                              : ''}
+                          </span>
                         </span>
                         <button
                           type="button"

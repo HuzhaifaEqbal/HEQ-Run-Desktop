@@ -12,7 +12,7 @@ const FFPROBE = path.join(TOOLS, 'ffprobe.exe');
 const KINDS = {
   image: ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'],
   audio: ['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.opus'],
-  video: ['.mp4', '.mov', '.webm', '.m4v'],
+  video: ['.mp4', '.mov', '.webm', '.m4v', '.mkv', '.avi'],
   text: ['.md', '.txt', '.json'],
 };
 const kindOf = (file) => Object.keys(KINDS).find((kind) => KINDS[kind].includes(path.extname(file).toLowerCase()));
@@ -215,4 +215,84 @@ function localSources(value, project, port) {
   return out;
 }
 
-module.exports = { importFiles, measureAudio, serveProject, localSources, describe };
+// Extracts evenly-spaced JPEG key frames + metadata from any local video file on the user's PC using bundled FFmpeg/FFprobe.
+async function extractVideoFrames(filePath, { count = 6 } = {}) {
+  const frameCount = Math.min(Math.max(Number(count) || 6, 1), 8);
+  let durationSeconds = 0;
+  let width = 0;
+  let height = 0;
+
+  try {
+    const probeBuf = await run(FFPROBE, [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height:format=duration',
+      '-of', 'json',
+      filePath,
+    ]);
+    const info = JSON.parse(probeBuf.toString('utf8') || '{}');
+    const stream = Array.isArray(info.streams) ? info.streams[0] : null;
+    width = Number(stream?.width) || 0;
+    height = Number(stream?.height) || 0;
+    durationSeconds = Math.round((Number(info?.format?.duration) || 0) * 100) / 100;
+  } catch {
+    durationSeconds = (await seconds(filePath)) || 0;
+  }
+
+  const effectiveDur = durationSeconds > 0.2 ? durationSeconds : 6;
+  const timestamps = [];
+  for (let i = 0; i < frameCount; i++) {
+    const ratio = frameCount === 1 ? 0.25 : 0.06 + (i / (frameCount - 1)) * 0.86;
+    const t = Math.max(0, Math.min(effectiveDur - 0.05, Math.round(effectiveDur * ratio * 100) / 100));
+    if (!timestamps.includes(t)) timestamps.push(t);
+  }
+
+  const frames = [];
+  for (const sec of timestamps) {
+    try {
+      const jpgBuf = await run(FFMPEG, [
+        '-v', 'error',
+        '-ss', String(sec),
+        '-i', filePath,
+        '-frames:v', '1',
+        '-vf', 'scale=640:-2',
+        '-q:v', '6',
+        '-f', 'image2pipe',
+        '-vcodec', 'mjpeg',
+        'pipe:1',
+      ]);
+      if (jpgBuf && jpgBuf.length > 200 && jpgBuf.length <= 1_400_000) {
+        frames.push({
+          second: sec,
+          mimeType: 'image/jpeg',
+          data: jpgBuf.toString('base64'),
+        });
+      }
+    } catch {
+      // Skip unreadable timestamp
+    }
+  }
+
+  // Fallback: if seeking near timestamps failed (e.g. very short clip), grab frame at t=0
+  if (!frames.length) {
+    try {
+      const jpgBuf = await run(FFMPEG, [
+        '-v', 'error',
+        '-i', filePath,
+        '-frames:v', '1',
+        '-vf', 'scale=640:-2',
+        '-q:v', '6',
+        '-f', 'image2pipe',
+        '-vcodec', 'mjpeg',
+        'pipe:1',
+      ]);
+      if (jpgBuf && jpgBuf.length > 200) {
+        frames.push({ second: 0, mimeType: 'image/jpeg', data: jpgBuf.toString('base64') });
+      }
+    } catch {}
+  }
+
+  return { durationSeconds, width, height, frames };
+}
+
+module.exports = { importFiles, measureAudio, serveProject, localSources, describe, extractVideoFrames };

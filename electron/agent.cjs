@@ -32,6 +32,7 @@ const READ_ONLY_TOOLS = new Set([
   'browser_snapshot',
   'browser_console',
   'check_video',
+  'inspect_video_file',
   'measure_audio',
   'preview_site',
 ]);
@@ -109,6 +110,24 @@ async function runAgent(
       if (att?.kind === 'image' && att.dataBase64 && att.mimeType) {
         parts.push({ inlineData: { mimeType: att.mimeType, data: String(att.dataBase64) } });
         parts.push({ text: `[المستخدم أرفق صورة: ${att.name || 'image'}]` });
+      } else if (att?.kind === 'video' && Array.isArray(att.frames) && att.frames.length > 0) {
+        const meta = [
+          att.durationSeconds ? `المدة: ${att.durationSeconds} ثانية` : '',
+          att.width && att.height ? `الدقة: ${att.width}×${att.height}` : '',
+          att.projectPath ? `المسار داخل المشروع: ${att.projectPath}` : '',
+        ]
+          .filter(Boolean)
+          .join('، ');
+        parts.push({
+          text: `[المستخدم أرفق ملف فيديو: ${att.name || 'video.mp4'}${meta ? ` (${meta})` : ''} — تم قص ${att.frames.length} لقطات مفتاحية محلياً على جهاز المستخدم لتحليل محتوى الفيديو:]`,
+        });
+        for (let fIdx = 0; fIdx < att.frames.length && fIdx < 8; fIdx++) {
+          const fr = att.frames[fIdx];
+          if (fr?.data) {
+            parts.push({ text: `[لقطة فيديو #${fIdx + 1} عند الثانية ${fr.second ?? 0}s من ${att.name || 'video'}]` });
+            parts.push({ inlineData: { mimeType: fr.mimeType || 'image/jpeg', data: String(fr.data) } });
+          }
+        }
       } else if (att?.textContent) {
         parts.push({ text: `[ملف مرفق من المستخدم: ${att.name || 'file'}]\n\`\`\`\n${String(att.textContent).slice(0, 20_000)}\n\`\`\`` });
       } else if (att?.projectPath) {
