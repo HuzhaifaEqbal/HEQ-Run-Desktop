@@ -3,8 +3,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 // The window gets these few calls and nothing else from the computer.
 contextBridge.exposeInMainWorld('heq', {
   status: () => ipcRenderer.invoke('auth:status'),
-  signIn: () => ipcRenderer.invoke('auth:start'),
+  signIn: (options) => ipcRenderer.invoke('auth:start', options),
   signOut: () => ipcRenderer.invoke('auth:signout'),
+  switchAccount: () => ipcRenderer.invoke('auth:switchAccount'),
   project: () => ipcRenderer.invoke('project:get'),
   chooseProject: () => ipcRenderer.invoke('project:choose'),
   openProject: (dir) => ipcRenderer.invoke('project:open', dir),
@@ -17,6 +18,11 @@ contextBridge.exposeInMainWorld('heq', {
   openPage: (relative) => ipcRenderer.invoke('project:openPage', relative),
   models: () => ipcRenderer.invoke('agent:models'),
   credits: () => ipcRenderer.invoke('credits:get'),
+  syncHeqLink: () => ipcRenderer.invoke('heqlink:sync'),
+  shareVideoToHeqLink: (relative, options) => ipcRenderer.invoke('heqlink:shareVideo', relative, options),
+  agentPosts: () => ipcRenderer.invoke('heqlink:agentPosts'),
+  confirmPublish: (id, decision) => ipcRenderer.invoke('heqlink:confirmPublish', id, decision),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   send: (text, model, choice) => ipcRenderer.invoke('agent:send', text, model, choice),
   recipes: () => ipcRenderer.invoke('recipes:list'),
   readRecipe: (name) => ipcRenderer.invoke('recipes:read', name),
@@ -25,5 +31,6 @@ contextBridge.exposeInMainWorld('heq', {
   openRecipesFolder: () => ipcRenderer.invoke('recipes:folder'),
   reset: () => ipcRenderer.invoke('agent:reset'),
   onAuth: (listener) => ipcRenderer.on('auth:changed', (event, payload) => listener(payload)),
+  onAuthEvent: (listener) => ipcRenderer.on('auth:event', (event, payload) => listener(payload)),
   onAgent: (listener) => ipcRenderer.on('agent:event', (event, payload) => listener(payload)),
 });

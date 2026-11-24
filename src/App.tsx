@@ -6,13 +6,86 @@ import { History } from './History';
 import { CreditSymbol, PlanBadge } from './CreditSymbol';
 import type { PlanTier } from './brand/creditEngine';
 
-type Usage = { plan: string; limit: number; used: number; remaining: number; bonus: number };
-type Status = { signedIn: boolean; user?: { email: string; name?: string }; usage?: Usage; motionReady?: boolean };
+type Usage = {
+  plan: string;
+  limit: number;
+  used: number;
+  remaining: number;
+  bonus: number;
+  agentPostsDaily?: number;
+  linkInsights?: 'none' | 'basic' | 'full';
+  agentPostMetrics?: boolean;
+  agentSchedule?: 'none' | 'manual' | 'auto';
+};
+type HeqLinkSettings = {
+  show_on_profile: boolean;
+  share_to_link: boolean;
+  notifications_in_link: boolean;
+  agent_publish?: boolean;
+  agent_publish_direct?: boolean;
+  share_stats_with_run?: boolean;
+};
+type StatusUser = {
+  email: string;
+  name?: string;
+  avatar?: string;
+  heq_id?: string | null;
+  heq_link_linked?: boolean;
+  heq_link_needs_relink?: boolean;
+  heq_link_settings?: HeqLinkSettings;
+  heq_link_settings_url?: string;
+};
+type UpdateInfo = { currentVersion: string; latestVersion: string; downloadUrl: string };
+type Status = {
+  signedIn: boolean;
+  user?: StatusUser;
+  usage?: Usage;
+  server?: string;
+  appVersion?: string;
+  updateAvailable?: UpdateInfo | null;
+  motionReady?: boolean;
+};
+type ShareResult = { ok: boolean; moderation_status?: string; watch_url?: string; code?: string; error?: string };
+type PendingPublishDraft = {
+  id: string;
+  idempotency_key: string;
+  kind: 'text' | 'image' | 'video';
+  content: string;
+  image_paths?: string[];
+  video_path?: string | null;
+  source_url?: string | null;
+};
 type FileItem = { path: string; bytes: number };
 type Project = { dir: string; name: string; files: FileItem[] };
 type ModelId = 'lite' | 'ultra';
-type PlanRow = { id: string; dailyCredits: number; priceUsd: number; ultra: boolean; context: number; session: number };
-type Models = { models: { id: ModelId; name: string; available: boolean }[]; limits: { context: number; session: number }; plans: PlanRow[]; plan: string };
+type PlanRow = {
+  id: string;
+  dailyCredits: number;
+  priceUsd: number;
+  ultra: boolean;
+  context: number;
+  session: number;
+  agentPostsDaily?: number;
+  linkInsights?: 'none' | 'basic' | 'full';
+  agentPostMetrics?: boolean;
+  agentSchedule?: 'none' | 'manual' | 'auto';
+};
+type Models = {
+  models: { id: ModelId; name: string; available: boolean }[];
+  limits: { context: number; session: number };
+  plans: PlanRow[];
+  plan: string;
+  heqLinkPublish?: {
+    enabled: boolean;
+    mode: 'off' | 'review' | 'direct';
+    dailyLimit: number;
+    usedToday: number;
+    remainingToday: number;
+    scheduleMode: 'none' | 'manual' | 'auto';
+    showMetrics: boolean;
+    settingsUrl: string;
+  };
+};
 type Recipe = { name: string; title: string; description: string; own: boolean };
 type Page = 'chat' | 'history' | 'plans' | 'account';
 const PAGE_TITLES: Record<Page, string> = { chat: '', history: 'المحادثات والمشاريع', plans: 'الخطط والرصيد', account: 'الحساب والمهارات' };
@@ -34,8 +107,9 @@ declare global {
   interface Window {
     heq: {
       status: () => Promise<Status>;
-      signIn: () => Promise<{ code: string }>;
+      signIn: (options?: { switchAccount?: boolean }) => Promise<{ code: string }>;
       signOut: () => Promise<Status>;
+      switchAccount: () => Promise<{ code: string }>;
       project: () => Promise<Project>;
       chooseProject: () => Promise<Project>;
       openProject: (dir: string) => Promise<Project>;
@@ -48,6 +122,14 @@ declare global {
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
       credits: () => Promise<any>;
+      syncHeqLink: () => Promise<{ ok: boolean; status?: Status; error?: string }>;
+      shareVideoToHeqLink: (
+        relative: string,
+        options?: { description?: string; privacy_level?: 'everyone' | 'connections' | 'none'; duration?: number }
+      ) => Promise<ShareResult>;
+      agentPosts: () => Promise<any>;
+      confirmPublish: (id: string, decision: { action: 'publish' | 'cancel'; content?: string; publish_at?: string | null }) => Promise<any>;
+      openExternal: (url: string) => Promise<unknown>;
       send: (text: string, model: ModelId, choice?: { mode: 'ask' | 'auto'; recipe?: string }) => Promise<void>;
       recipes: () => Promise<Recipe[]>;
       readRecipe: (name: string) => Promise<(Recipe & { body: string }) | null>;
@@ -56,6 +138,7 @@ declare global {
       openRecipesFolder: () => Promise<unknown>;
       reset: () => Promise<void>;
       onAuth: (listener: (status: Status) => void) => void;
+      onAuthEvent: (listener: (event: { type: 'started' | 'cancelled' | 'expired'; code?: string }) => void) => void;
       onAgent: (listener: (event: any) => void) => void;
     };
   }
@@ -68,12 +151,13 @@ const TOOL_NAMES: Record<string, string> = {
   write_script: 'كتب النص',
   plan_video: 'خطط الفيديو',
   render_video: 'رندر الفيديو على جهازك',
+  publish_to_heq_link: 'تجهيز منشور لـ HEQ Link',
 };
 const MODEL_INFO: Record<ModelId, string> = {
   lite: 'سريع وخفيف، منيح لأغلب الفيديوهات',
   ultra: 'أقوى بالتخطيط والتعديلات الكبيرة، وبيصرف رصيد أكتر',
 };
-const PLAN_NAMES: Record<string, string> = { free: 'مجاني', pro: 'Pro', studio: 'Studio', owner: 'المالك' };
+const PLAN_NAMES: Record<string, string> = { free: 'مجانية', pro: 'HEQ Pro', studio: 'HEQ Pro+', owner: 'المالك' };
 
 const tokens = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`);
 
@@ -177,9 +261,21 @@ function Bar({ label, value, limit, hint, left = false }: { label: string; value
   );
 }
 
-function SignIn() {
-  const [code, setCode] = useState('');
-  const [error, setError] = useState('');
+function SignIn({ initialCode = '', authNotice = '' }: { initialCode?: string; authNotice?: string }) {
+  const [code, setCode] = useState(initialCode);
+  const [error, setError] = useState(authNotice);
+
+  useEffect(() => {
+    setCode(initialCode);
+  }, [initialCode]);
+
+  useEffect(() => {
+    if (authNotice) {
+      setCode('');
+      setError(authNotice);
+    }
+  }, [authNotice]);
+
   return (
     <div className="signin">
       <div className="glass card">
@@ -191,22 +287,36 @@ function SignIn() {
         <h1>
           اعمل فيديوهاتك <span className="gradient">على جهازك</span>
         </h1>
-        <p className="muted">الدخول بنفس حساب HEQ Run تبع الموقع.</p>
+        <p className="muted">الدخول بنفس حساب HEQ Run تبع الموقع عبر شاشة الموافقة.</p>
         {code ? (
           <>
-            <p className="muted">فتحنا الموقع بالمتصفح. تأكد إن الرمز نفسه، واضغط السماح:</p>
+            <p className="muted">فتحنا صفحة الموافقة بالمتصفح. تأكد من الحساب والرمز ثم اضغط السماح:</p>
             <div className="code">{code}</div>
             <p className="muted small">ناطرين الموافقة…</p>
+            <button
+              className="btn-ghost"
+              style={{ marginTop: 8 }}
+              onClick={() => {
+                setError('');
+                window.heq
+                  .signIn()
+                  .then((result) => setCode(result.code))
+                  .catch(() => setError('ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.'));
+              }}
+            >
+              اطلب رمزاً جديداً
+            </button>
           </>
         ) : (
           <button
             className="btn-primary"
-            onClick={() =>
+            onClick={() => {
+              setError('');
               window.heq
                 .signIn()
                 .then((result) => setCode(result.code))
-                .catch(() => setError('ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.'))
-            }
+                .catch(() => setError('ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.'));
+            }}
           >
             الدخول من الموقع
           </button>
@@ -259,21 +369,49 @@ function ToolStep({ step }: { step: ToolStepData }) {
 
 // The same plans page as the site: Hajeen, today's credits, a badge per plan, then what things cost.
 // The desktop adds what only it has: the conversation limits and HEQ Ultra.
-type SitePlan = { id: string; dailyCredits: number; maxVideoSeconds: number; maxImages: number; exportRate: number; watermark: boolean; priceUsd: number; firstMonthUsd?: number };
+type SitePlan = {
+  id: string;
+  dailyCredits: number;
+  maxVideoSeconds: number;
+  maxImages: number;
+  exportRate: number;
+  watermark: boolean;
+  ultraModel?: boolean;
+  agentPostsDaily?: number;
+  linkInsights?: 'none' | 'basic' | 'full';
+  agentPostMetrics?: boolean;
+  agentSchedule?: 'none' | 'manual' | 'auto';
+  priceUsd: number;
+};
 type Credits = { usage: Usage | null; plans: SitePlan[]; costs: Record<string, number> };
-const SITE_PLAN_NAMES: Record<string, string> = { free: 'مجانية', pro: 'برو', studio: 'استوديو' };
-const TIERS: Record<string, PlanTier> = { free: 'free', pro: 'pro', studio: 'ultra' };
+const SITE_PLAN_NAMES: Record<string, string> = { free: 'مجانية', pro: 'HEQ Pro', studio: 'HEQ Pro+' };
+const TIERS: Record<string, PlanTier> = { free: 'free', pro: 'pro', studio: 'pro_plus' };
 
 const Check = () => <Icon d="M5 12l5 5L19 7" />;
 
-function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
+function Plans({
+  models,
+  usage,
+  user,
+  server = 'https://heq-run-6hf7.onrender.com',
+  onRefresh,
+}: {
+  models: Models | null;
+  usage?: Usage;
+  user?: StatusUser;
+  server?: string;
+  onRefresh?: () => void;
+}) {
   const [credits, setCredits] = useState<Credits | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
   useEffect(() => {
     window.heq.credits().then(setCredits);
   }, []);
   const total = usage ? usage.limit : 0;
   const percent = usage && total ? Math.round((usage.remaining / total) * 100) : 0;
   const limitsOf = (id: string) => models?.plans.find((plan) => plan.id === id);
+  const isLinked = Boolean(user?.heq_link_linked);
   const costs = credits
     ? [
         { label: 'خطة أو تعديل فيديو', value: credits.costs.videoPlan },
@@ -282,17 +420,51 @@ function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
       ]
     : [];
 
+  const syncNow = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    setSyncNote('');
+    const res = await window.heq.syncHeqLink();
+    if (res?.ok) {
+      await window.heq.credits().then(setCredits);
+      onRefresh?.();
+      setSyncNote('تم تحديث الاشتراك والمزايا من HEQ Link.');
+    } else {
+      setSyncNote(res?.error || 'تعذر المزامنة الآن.');
+    }
+    setSyncing(false);
+  };
+
   return (
     <div className="page plans-page">
       <div>
         <h1>
-          اختر <span className="gradient">خطتك</span>
+          باقات <span className="gradient">منظومة HEQ</span>
         </h1>
-        <p className="muted">الرصيد يتجدد كل يوم، وتستخدمه للفيديوهات والمواقع. الرندر على جهازك ببلاش دايماً.</p>
+        <p className="muted">الاشتراك في HEQ Pro و HEQ Pro+ يتم عبر تطبيق HEQ Link على Google Play ويتفعّل تلقائياً في HEQ Run. الرندر على جهازك ببلاش دايماً.</p>
       </div>
 
       <div className="plans-hajeen">
-        <Speech text="أنا هجين. الرصيد يعني عدد ما نصنعه معاً كل يوم، ويتجدد كل صباح." />
+        <Speech text="اشتراك واحد عبر تطبيق HEQ Link يفتح لك المزايا في HEQ Run وكامل المنظومة بدون دفع منفصل هنا." />
+      </div>
+
+      <div className="glass note">
+        {isLinked ? (
+          <>
+            حسابك مرتبط بـ <b>HEQ Link</b>. للاشتراك أو الترقية إلى <b>HEQ Pro</b> أو <b>HEQ Pro+</b> افتح تطبيق <b>HEQ Link</b> على Google Play، ثم اضغط تحديث.{' '}
+            <button type="button" className="link" onClick={syncNow} disabled={syncing}>
+              {syncing ? 'جارٍ التحديث…' : 'تحديث حالة الاشتراك'}
+            </button>
+          </>
+        ) : (
+          <>
+            اربط حسابك بـ <b>HEQ Link</b> أولاً، ثم اشترك في <b>HEQ Pro</b> أو <b>HEQ Pro+</b> من تطبيق HEQ Link على Google Play ليتفعّل تلقائياً هنا.{' '}
+            <button type="button" className="link" onClick={() => window.heq.openExternal(`${server}/auth/heqlink/start?mode=link`)}>
+              اربط حسابك بـ HEQ Link
+            </button>
+          </>
+        )}
+        {syncNote && <div className="muted small">{syncNote}</div>}
       </div>
 
       {usage && (
@@ -323,6 +495,11 @@ function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
           const featured = plan.id === 'pro';
           const current = (usage?.plan || models?.plan) === plan.id;
           const limits = limitsOf(plan.id);
+          const hasUltra = Boolean(plan.ultraModel ?? limits?.ultra ?? plan.priceUsd > 0);
+          const dailyPosts = plan.agentPostsDaily ?? limits?.agentPostsDaily ?? (plan.id === 'studio' ? 10 : plan.id === 'pro' ? 5 : 1);
+          const insights = plan.linkInsights ?? limits?.linkInsights ?? (plan.id === 'studio' ? 'full' : plan.id === 'pro' ? 'basic' : 'none');
+          const metrics = plan.agentPostMetrics ?? limits?.agentPostMetrics ?? plan.id !== 'free';
+          const schedule = plan.agentSchedule ?? limits?.agentSchedule ?? (plan.id === 'studio' ? 'auto' : plan.id === 'pro' ? 'manual' : 'none');
           const features = [
             `${plan.dailyCredits} رصيد كل يوم`,
             `فيديو حتى ${plan.maxVideoSeconds} ثانية`,
@@ -330,18 +507,31 @@ function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
             plan.watermark ? 'علامة HEQ Run على الفيديو' : 'بدون علامة مائية',
             limits ? `ذاكرة المحادثة ${tokens(limits.context)} توكن` : '',
             limits ? `حد كل محادثة ${tokens(limits.session)} توكن` : '',
-            plan.priceUsd > 0 ? 'HEQ Lite و HEQ Ultra' : 'HEQ Lite',
+            hasUltra ? 'HEQ Lite و HEQ Ultra' : 'HEQ Lite',
+            `نشر الوكيل على HEQ Link: حتى ${dailyPosts} منشورات يومياً`,
+            insights === 'full'
+              ? 'إحصائيات HEQ Link الكاملة (30 يوماً + أفضل الأوقات)'
+              : insights === 'basic'
+              ? 'إحصائيات HEQ Link الأساسية (7 أيام)'
+              : 'بدون إحصائيات HEQ Link للوكيل',
+            metrics ? 'نتائج وتفاعل منشورات الوكيل (24 ساعة و7 أيام)' : 'بدون تقارير تفاعل لمنشورات الوكيل',
+            schedule === 'auto'
+              ? 'جدولة منشورات الوكيل (يدوياً أو أفضل وقت تلقائياً)'
+              : schedule === 'manual'
+              ? 'جدولة يدوية لمنشورات الوكيل'
+              : 'بدون جدولة لمنشورات الوكيل',
           ].filter(Boolean);
           return (
             <article key={plan.id} className={`glass plan ${featured ? 'featured' : ''} ${current ? 'current' : ''}`}>
-              {plan.firstMonthUsd && <span className="tab-raised plan-ribbon">أول شهر بنصف السعر</span>}
               <PlanBadge tier={TIERS[plan.id] || 'free'} size={92} />
-              <h3 className="plan-name">{SITE_PLAN_NAMES[plan.id] || plan.id}</h3>
+              <h3 dir="auto" className="plan-name" style={{ whiteSpace: 'nowrap' }}>{SITE_PLAN_NAMES[plan.id] || plan.id}</h3>
               <div className="plan-price" dir="ltr">
-                <b>${plan.firstMonthUsd ?? plan.priceUsd}</b>
-                {plan.firstMonthUsd && <s>${plan.priceUsd}</s>}
+                <b>${plan.priceUsd}</b>
+                {plan.priceUsd > 0 && <span className="muted small">/ شهرياً</span>}
               </div>
-              <p className="muted small">{plan.priceUsd === 0 ? 'بدون بطاقة' : `أول شهر، ثم $${plan.priceUsd} شهرياً`}</p>
+              <p className="muted small">
+                {plan.priceUsd === 0 ? 'متاحة مجاناً للجميع' : 'يظهر السعر النهائي في Google Play حسب بلدك وعملتك'}
+              </p>
               <ul>
                 {features.map((feature) => (
                   <li key={feature}>
@@ -350,13 +540,36 @@ function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
                   </li>
                 ))}
               </ul>
-              <button type="button" disabled className={featured ? 'btn-primary plan-button' : 'btn-ghost plan-button'}>
-                {current ? 'خطتك الحالية' : 'الاشتراك قريباً'}
-              </button>
+              {current ? (
+                <button type="button" disabled className={featured ? 'btn-primary plan-button' : 'btn-ghost plan-button'}>
+                  خطتك الحالية
+                </button>
+              ) : plan.priceUsd === 0 ? (
+                <button type="button" disabled className="btn-ghost plan-button">
+                  الخطة الأساسية
+                </button>
+              ) : isLinked ? (
+                <button type="button" disabled className="btn-ghost plan-button">
+                  اشترك عبر HEQ Link (Google Play)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => window.heq.openExternal(`${server}/auth/heqlink/start?mode=link`)}
+                  className={featured ? 'btn-primary plan-button' : 'btn-ghost plan-button'}
+                >
+                  اربط حساب HEQ Link
+                </button>
+              )}
             </article>
           );
         })}
       </div>
+
+      {/* مكان محجوز لإعلانات الخطة المجانية مستقبلاً (معطّل حالياً) */}
+      {(!usage || usage.plan === 'free') && (
+        <div data-ad-slot="heq-run-desktop-free-plan" aria-hidden="true" style={{ display: 'none' }} />
+      )}
 
       {costs.length > 0 && (
         <div className="costs">
@@ -373,8 +586,94 @@ function Plans({ models, usage }: { models: Models | null; usage?: Usage }) {
       )}
 
       <div className="glass note">
-        <b>HEQ Lite</b> {MODEL_INFO.lite}. <b>HEQ Ultra</b> {MODEL_INFO.ultra}، ومتاح بالخطط المدفوعة.
+        <b>HEQ Lite</b> {MODEL_INFO.lite}. <b>HEQ Ultra</b> {MODEL_INFO.ultra}، ومتاح في باقتي HEQ Pro و HEQ Pro+.
       </div>
+    </div>
+  );
+}
+
+function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: StatusUser }) {
+  const canShare = Boolean(user?.heq_link_linked && user?.heq_link_settings?.share_to_link === true);
+  const [open, setOpen] = useState(false);
+  const [description, setDescription] = useState('');
+  const [privacy, setPrivacy] = useState<'everyone' | 'connections' | 'none'>('everyone');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ShareResult | null>(null);
+
+  useEffect(() => {
+    setOpen(false);
+    setResult(null);
+    setDescription('');
+  }, [videoPath]);
+
+  if (!canShare || !videoPath) return null;
+
+  const publish = async () => {
+    if (busy) return;
+    setBusy(true);
+    setResult(null);
+    const res = await window.heq.shareVideoToHeqLink(videoPath, {
+      description: description.trim(),
+      privacy_level: privacy,
+    });
+    setResult(res);
+    setBusy(false);
+  };
+
+  if (result?.ok) {
+    return (
+      <div className="glass note" style={{ marginTop: 8 }}>
+        <p className="small">
+          {result.moderation_status === 'pending'
+            ? 'تم رفع الفيديو إلى HEQ Link وهو قيد المراجعة وسيظهر للآخرين بعد الموافقة.'
+            : 'تم نشر الفيديو على HEQ Link بنجاح!'}
+        </p>
+        {result.watch_url && (
+          <button type="button" className="btn-primary" style={{ marginTop: 8, width: '100%' }} onClick={() => window.heq.openExternal(result.watch_url!)}>
+            فتح الفيديو في HEQ Link
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="btn-primary" style={{ width: '100%', marginTop: 6 }} onClick={() => setOpen(true)}>
+        انشر على HEQ Link
+      </button>
+    );
+  }
+
+  return (
+    <div className="glass note" style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div className="today-row">
+        <b>انشر على HEQ Link</b>
+        <button type="button" className="link" onClick={() => setOpen(false)}>
+          إلغاء
+        </button>
+      </div>
+      <textarea
+        value={description}
+        onChange={(event) => setDescription(event.target.value)}
+        maxLength={500}
+        rows={2}
+        placeholder="وصف قصير للفيديو (اختياري)…"
+        style={{ width: '100%', padding: 8, borderRadius: 10, background: 'rgba(0,0,0,0.3)', color: '#fff', border: '1px solid rgba(255,255,255,0.12)' }}
+      />
+      <select
+        value={privacy}
+        onChange={(event) => setPrivacy(event.target.value as 'everyone' | 'connections' | 'none')}
+        style={{ width: '100%', padding: 8, borderRadius: 10, background: '#15141f', color: '#fff', border: '1px solid rgba(255,255,255,0.12)' }}
+      >
+        <option value="everyone">الخصوصية: للجميع</option>
+        <option value="connections">الخصوصية: الأصدقاء والمتابعون</option>
+        <option value="none">الخصوصية: خاص بي فقط</option>
+      </select>
+      {result && !result.ok && <p className="error small">{result.error}</p>}
+      <button type="button" className="btn-primary" disabled={busy} onClick={publish}>
+        {busy ? 'جارٍ الرفع والنشر…' : 'نشر الآن'}
+      </button>
     </div>
   );
 }
@@ -401,6 +700,14 @@ export function App() {
   const [working, setWorking] = useState(false);
   const [cheer, setCheer] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [pendingPublish, setPendingPublish] = useState<PendingPublishDraft | null>(null);
+  const [publishText, setPublishText] = useState('');
+  const [showPublishSchedule, setShowPublishSchedule] = useState(false);
+  const [publishScheduleVal, setPublishScheduleVal] = useState('');
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [publishError, setPublishError] = useState('');
+  const [pendingAuthCode, setPendingAuthCode] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const stepsRef = useRef<Step[]>([]);
   useEffect(() => {
@@ -410,7 +717,25 @@ export function App() {
   useEffect(() => {
     window.heq.status().then(setStatus);
     window.heq.project().then(setProject);
-    window.heq.onAuth(setStatus);
+    window.heq.onAuth((next) => {
+      setStatus(next);
+      if (next.signedIn) {
+        setPendingAuthCode('');
+        setAuthNotice('');
+      }
+    });
+    window.heq.onAuthEvent?.((event) => {
+      if (event.type === 'started' && event.code) {
+        setAuthNotice('');
+        setPendingAuthCode(event.code);
+      } else if (event.type === 'cancelled') {
+        setPendingAuthCode('');
+        setAuthNotice('تم إلغاء تسجيل الدخول من المتصفح. يمكنك المحاولة مرة أخرى.');
+      } else if (event.type === 'expired') {
+        setPendingAuthCode('');
+        setAuthNotice('انتهت صلاحية رمز الدخول. اطلب رمزاً جديداً.');
+      }
+    });
     window.heq.onAgent((event) => {
       const patch = (id: string, change: (step: ToolStepData) => Partial<ToolStepData>) =>
         setSteps((list) => list.map((step) => (step.kind === 'tool' && step.id === id ? { ...step, ...change(step) } : step)));
@@ -433,6 +758,23 @@ export function App() {
         }
       }
       if (event.type === 'tool_failed') patch(event.id, () => ({ state: 'failed', progress: undefined, error: event.error, detail: event.detail }));
+      if (event.type === 'confirm_publish' && event.draft) {
+        setPendingPublish(event.draft);
+        setPublishText(event.draft.content || '');
+        setShowPublishSchedule(false);
+        setPublishBusy(false);
+        setPublishError('');
+      }
+      if (event.type === 'publish_rejected') {
+        setPublishBusy(false);
+        setPublishError(event.error || 'تم رفض المحتوى، يمكنك تعديله والمحاولة مجدداً.');
+      }
+      if (event.type === 'publish_result') {
+        setPendingPublish(null);
+        setPublishBusy(false);
+        setPublishError('');
+        window.heq.models().then(setModels);
+      }
       if (event.type === 'usage') {
         setContext(event.limits.context);
         setSession((total) => ({ ...event.limits.session, credits: total.credits + event.usage.credits }));
@@ -479,7 +821,7 @@ export function App() {
   const work = steps.filter((step): step is ToolStepData => step.kind === 'tool' && step.name !== 'list_project_files' && step.name !== 'read_file');
 
   if (!status) return <div className="center muted">…</div>;
-  if (!status.signedIn) return <SignIn />;
+  if (!status.signedIn) return <SignIn initialCode={pendingAuthCode} authNotice={authNotice} />;
 
   // Typing "/" at the start opens the recipes; the rest of the word narrows them down.
   const slash = input.match(/^\/(\S*)$/);
@@ -560,17 +902,97 @@ export function App() {
               </div>
             )}
           </Menu>
-          <Menu label={<span className="pill">{PLAN_NAMES[usage?.plan || 'free'] || usage?.plan}</span>}>
+          <Menu
+            label={
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {status.user?.avatar ? (
+                  <img
+                    src={status.user.avatar}
+                    alt=""
+                    style={{ width: 22, height: 22, borderRadius: '50%', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.25)' }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: '50%',
+                      background: 'rgba(157,147,255,0.28)',
+                      color: '#e3dfff',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>
+                  {status.user?.name || 'حسابي'}
+                </span>
+                <span className="pill">{PLAN_NAMES[usage?.plan || 'free'] || usage?.plan}</span>
+              </span>
+            }
+          >
             {(close) => (
               <div className="account-menu">
-                <span className="muted small">{status.user?.email}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: 4 }}>
+                  {status.user?.avatar ? (
+                    <img
+                      src={status.user.avatar}
+                      alt=""
+                      style={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.2)' }}
+                    />
+                  ) : (
+                    <span
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: '50%',
+                        background: 'rgba(157,147,255,0.25)',
+                        color: '#e3dfff',
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {status.user?.name || 'حساب HEQ Run'}
+                    </div>
+                    {status.user?.heq_id && (
+                      <div className="small" style={{ color: '#c4beff' }} dir="ltr">
+                        @{status.user.heq_id}
+                      </div>
+                    )}
+                    <div className="muted small" dir="ltr" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {status.user?.email}
+                    </div>
+                  </div>
+                </div>
                 <button className="menu-item" onClick={() => (close(), setPage('account'))}>
                   إعدادات الحساب والمهارات
                 </button>
                 <button className="menu-item" onClick={() => (close(), setPage('plans'))}>
                   الخطط والأسعار
                 </button>
-                <button className="menu-item danger" onClick={() => window.heq.signOut().then(setStatus)}>
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    close();
+                    void window.heq.switchAccount();
+                  }}
+                >
+                  تبديل الحساب
+                </button>
+                <button className="menu-item danger" onClick={() => (close(), void window.heq.signOut().then(setStatus))}>
                   تسجيل الخروج
                 </button>
               </div>
@@ -582,8 +1004,46 @@ export function App() {
         </div>
       </header>
 
+      {status.updateAvailable && (
+        <div
+          className="glass"
+          style={{
+            margin: '0 12px 6px',
+            padding: '8px 14px',
+            borderRadius: 14,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            borderColor: 'rgba(157,147,255,0.4)',
+            fontSize: 12,
+          }}
+        >
+          <span>
+            يتوفر إصدار جديد من HEQ Run Desktop (<b>v{status.updateAvailable.latestVersion}</b>) — الإصدار الحالي v{status.updateAvailable.currentVersion}.
+          </span>
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ height: 30, padding: '0 14px', fontSize: 12 }}
+            onClick={() => window.heq.openExternal(status.updateAvailable!.downloadUrl)}
+          >
+            تنزيل التحديث
+          </button>
+        </div>
+      )}
+
       {page === 'plans' ? (
-        <Plans models={models} usage={usage} />
+        <Plans
+          models={models}
+          usage={usage}
+          user={status.user}
+          server={status.server}
+          onRefresh={() => {
+            window.heq.status().then(setStatus);
+            window.heq.models().then(setModels);
+          }}
+        />
       ) : page === 'history' ? (
         <History
           projectName={project?.name || ''}
@@ -608,9 +1068,17 @@ export function App() {
       ) : page === 'account' ? (
         <Account
           email={status.user?.email}
+          user={status.user}
+          server={status.server}
+          appVersion={status.appVersion}
           planName={PLAN_NAMES[usage?.plan || 'free'] || usage?.plan || ''}
           onPlans={() => setPage('plans')}
-          onSignOut={() => window.heq.signOut().then(setStatus)}
+          onSignOut={() => void window.heq.signOut().then(setStatus)}
+          onSwitchAccount={() => void window.heq.switchAccount()}
+          onStatusUpdated={() => {
+            window.heq.status().then(setStatus);
+            window.heq.models().then(setModels);
+          }}
           onSkillsChanged={() => window.heq.recipes().then(setRecipes)}
         />
       ) : (
@@ -695,6 +1163,105 @@ export function App() {
                     {step.kind === 'user' ? step.text : <Rich text={step.text} />}
                   </div>
                 )
+              )}
+              {pendingPublish && (
+                <div className="glass note" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'rgba(157,147,255,0.45)' }}>
+                  <div className="today-row">
+                    <b>تأكيد النشر على HEQ Link</b>
+                    <span className="muted small">
+                      {models?.heqLinkPublish
+                        ? `${models.heqLinkPublish.remainingToday} من ${models.heqLinkPublish.dailyLimit} متبقٍ اليوم`
+                        : ''}
+                    </span>
+                  </div>
+                  <textarea
+                    value={publishText}
+                    onChange={(e) => setPublishText(e.target.value)}
+                    rows={3}
+                    style={{ width: '100%', padding: 8, borderRadius: 10, background: 'rgba(0,0,0,0.3)', color: '#fff', border: '1px solid rgba(255,255,255,0.12)' }}
+                  />
+                  {pendingPublish.video_path && (
+                    <video src={`heq-file://project/${pendingPublish.video_path}`} controls style={{ maxHeight: 200, borderRadius: 10 }} />
+                  )}
+                  {Array.isArray(pendingPublish.image_paths) && pendingPublish.image_paths.length > 0 && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      {pendingPublish.image_paths.slice(0, 4).map((p) => (
+                        <img key={p} src={`heq-file://project/${p}`} alt="" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 8 }} />
+                      ))}
+                    </div>
+                  )}
+                  {showPublishSchedule && (models?.heqLinkPublish?.scheduleMode === 'manual' || models?.heqLinkPublish?.scheduleMode === 'auto') && (
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <input
+                        type="datetime-local"
+                        dir="ltr"
+                        value={publishScheduleVal}
+                        onChange={(e) => setPublishScheduleVal(e.target.value)}
+                        style={{ flex: 1, padding: 6, borderRadius: 8, background: '#15141f', color: '#fff', border: '1px solid rgba(255,255,255,0.15)' }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={publishBusy || !publishScheduleVal}
+                        onClick={() => {
+                          const d = new Date(publishScheduleVal);
+                          if (Number.isNaN(d.getTime())) return;
+                          setPublishBusy(true);
+                          window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: d.toISOString() });
+                        }}
+                      >
+                        تأكيد الجدولة
+                      </button>
+                    </div>
+                  )}
+                  {publishError && (
+                    <p className="error small">
+                      {publishError} — يمكنك تعديل المنشور أعلاه وإعادة المحاولة.
+                    </p>
+                  )}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={publishBusy || !publishText.trim()}
+                      onClick={() => {
+                        setPublishBusy(true);
+                        window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: null });
+                      }}
+                    >
+                      نشر الآن
+                    </button>
+                    {(models?.heqLinkPublish?.scheduleMode === 'manual' || models?.heqLinkPublish?.scheduleMode === 'auto') && (
+                      <button type="button" className="btn-ghost" disabled={publishBusy} onClick={() => setShowPublishSchedule((v) => !v)}>
+                        جدولة
+                      </button>
+                    )}
+                    {models?.heqLinkPublish?.scheduleMode === 'auto' && (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={publishBusy || !publishText.trim()}
+                        onClick={() => {
+                          setPublishBusy(true);
+                          window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: 'auto' });
+                        }}
+                      >
+                        أفضل وقت
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={publishBusy}
+                      onClick={() => {
+                        setPublishBusy(true);
+                        window.heq.confirmPublish(pendingPublish.id, { action: 'cancel' });
+                      }}
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </div>
               )}
               {busy && (
                 <div className="thinking">
@@ -800,7 +1367,10 @@ export function App() {
                   </div>
                 </>
               ) : video ? (
-                <video key={video} src={`heq-file://project/${video}`} controls />
+                <>
+                  <video key={video} src={`heq-file://project/${video}`} controls />
+                  <DesktopShareToHeqLink videoPath={video} user={status.user} />
+                </>
               ) : (
                 <div className="empty muted">الفيديو أو الموقع بيظهر هون</div>
               )}

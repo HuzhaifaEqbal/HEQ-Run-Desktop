@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { api } = require('./session.cjs');
 const { runTool } = require('./tools.cjs');
 
@@ -41,7 +42,7 @@ const MODES = {
   auto: 'Note from the app: the user lets you decide on your own. Do not stop for approvals; make sensible choices, say each one in a line as you go, and only ask when something essential is missing (such as facts about their product). Still never invent facts.',
 };
 
-async function runAgent(history, text, project, { model, session, mode = 'ask', recipe = null, skills = [] }, emit) {
+async function runAgent(history, text, project, { model, session, mode = 'ask', recipe = null, skills = [], confirmPublish = null }, emit) {
   const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
   if (skills.length) parts.push({ text: `Note from the app: skills on this computer: ${skills.map((skill) => `${skill.name} (${skill.title})`).join(', ')}.` });
   if (recipe) parts.push({ text: `Note from the app: the user chose the recipe "${recipe.title}" for this request. Follow it:
@@ -89,6 +90,27 @@ ${recipe.body}` });
         const id = `${Date.now()}-${Math.random()}`;
         emit({ type: 'tool', id, name: call.name, args: call.args || {} });
         try {
+          // Publishing to HEQ Link ALWAYS requires explicit user confirmation in the chat first (even in direct/auto mode)
+          if (call.name === 'publish_to_heq_link') {
+            if (typeof confirmPublish !== 'function') {
+              throw new Error('النشر على HEQ Link غير متاح حالياً.');
+            }
+            const args = call.args || {};
+            const draft = {
+              id,
+              idempotency_key: randomUUID(),
+              kind: ['text', 'image', 'video'].includes(args.kind) ? args.kind : 'text',
+              content: String(args.content || '').trim(),
+              image_paths: Array.isArray(args.image_paths) ? args.image_paths.slice(0, 4).map(String) : [],
+              video_path: args.video_path ? String(args.video_path) : null,
+              source_url: args.source_url ? String(args.source_url) : null,
+            };
+            const result = await confirmPublish(draft, project);
+            emit({ type: 'tool_done', id, result });
+            results.push({ functionResponse: { name: call.name, response: { result } } });
+            continue;
+          }
+
           const result = await runTool(project, call.name, call.args || {}, {
             onProgress: (progress) => emit({ type: 'progress', id, progress }),
             notify: (message) => emit({ type: 'notice', text: message }),

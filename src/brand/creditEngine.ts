@@ -3,7 +3,7 @@
 // studio file (brand-studio/credits-and-plans.html).
 
 export type CreditState = 'idle' | 'recharge' | 'spend' | 'low';
-export type PlanTier = 'free' | 'plus' | 'pro' | 'ultra';
+export type PlanTier = 'free' | 'plus' | 'pro' | 'pro_plus';
 
     const creditConfig = {
       model: 'coin',           // 'coin' | 'crystal' | 'stack'
@@ -76,7 +76,7 @@ export type PlanTier = 'free' | 'plus' | 'pro' | 'ultra';
 
     const planTierConfigs = {
       free: {
-        name: 'Spark Free',
+        name: 'Free',
         squircleTop: '#1E293B',
         squircleBottom: '#0F172A',
         underGlow: 'rgba(148, 163, 184, 0.55)',
@@ -84,7 +84,7 @@ export type PlanTier = 'free' | 'plus' | 'pro' | 'ultra';
         coreColor1: '#94A3B8',
         coreColor2: '#334155',
         orbit1: '#E2E8F0',
-        orbit2: '#38BDF8',
+        orbit2: '#00D2FF',
         hExtrude: '#475569',
         ringCount: 1,
         particles: 8
@@ -104,29 +104,29 @@ export type PlanTier = 'free' | 'plus' | 'pro' | 'ultra';
         particles: 16
       },
       pro: {
-        name: 'Architect Pro',
-        squircleTop: '#261046',
-        squircleBottom: '#4C1D95',
-        underGlow: 'rgba(192, 132, 252, 0.92)',
-        borderLight: '#F0ABFC',
-        coreColor1: '#C084FC',
-        coreColor2: '#6D28D9',
-        orbit1: '#F5D0FE',
-        orbit2: '#7C3AED',
-        hExtrude: '#9333EA',
+        name: 'HEQ Pro',
+        squircleTop: '#0B2A14',
+        squircleBottom: '#14532D',
+        underGlow: 'rgba(75, 192, 33, 0.85)',
+        borderLight: '#BEF264',
+        coreColor1: '#4BC021',
+        coreColor2: '#166534',
+        orbit1: '#D9F99D',
+        orbit2: '#00D2FF',
+        hExtrude: '#3F9E1C',
         ringCount: 3,
         particles: 24
       },
-      ultra: {
-        name: 'Sovereign Ultra',
-        squircleTop: '#31152B',
-        squircleBottom: '#581C87',
-        underGlow: 'rgba(251, 191, 36, 0.92)',
+      pro_plus: {
+        name: 'HEQ Pro+',
+        squircleTop: '#2B1D05',
+        squircleBottom: '#0B2E55',
+        underGlow: 'rgba(251, 191, 36, 0.9)',
         borderLight: '#FDE68A',
         coreColor1: '#FBBF24',
-        coreColor2: '#9333EA',
+        coreColor2: '#0072FF',
         orbit1: '#FEF08A',
-        orbit2: '#C026D3',
+        orbit2: '#00D2FF',
         hExtrude: '#D97706',
         ringCount: 4,
         particles: 34
@@ -693,7 +693,7 @@ export type PlanTier = 'free' | 'plus' | 'pro' | 'ultra';
       }
 
       // 3. Central 3D Core Sphere / Pedestal Behind the Volumetric H
-      const coreR = tierKey === 'ultra' ? 195 : 175;
+      const coreR = tierKey === 'pro_plus' ? 195 : 175;
       const coreGrad = ctx.createRadialGradient(-45, -55, 15, 0, 0, coreR);
       coreGrad.addColorStop(0, cfg.coreColor1);
       coreGrad.addColorStop(0.45, cfg.coreColor2);
@@ -707,8 +707,8 @@ export type PlanTier = 'free' | 'plus' | 'pro' | 'ultra';
       ctx.shadowBlur = 35;
       ctx.fill();
 
-      // Ultra Tier Crown Prismatic Halo
-      if (tierKey === 'ultra') {
+      // HEQ Pro+ Tier Crown Prismatic Halo
+      if (tierKey === 'pro_plus') {
         ctx.strokeStyle = '#FDE047';
         ctx.lineWidth = 4;
         ctx.setLineDash([18, 12]);

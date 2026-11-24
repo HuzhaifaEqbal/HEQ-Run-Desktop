@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -22,7 +23,13 @@ let project = process.env.HEQ_PROJECT || path.join(app.getPath('documents'), 'HE
 let history = [];
 // Each conversation has its own id, so the server can hold it to the plan's token limit.
 let session = randomUUID();
+const pendingPublishConfirmations = new Map();
+const clearPendingPublishes = () => {
+  for (const [, resolve] of pendingPublishConfirmations) resolve({ action: 'cancel' });
+  pendingPublishConfirmations.clear();
+};
 const newConversation = () => {
+  clearPendingPublishes();
   history = [];
   session = randomUUID();
 };
@@ -30,12 +37,62 @@ let polling = null;
 
 const send = (channel, payload) => win?.webContents.send(channel, payload);
 
+let cachedUpdate = null;
+
+function isNewerVersion(latest, current) {
+  const a = String(latest || '').replace(/^v/i, '').split('.').map(Number);
+  const b = String(current || '').replace(/^v/i, '').split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] || 0) - (b[i] || 0);
+    if (diff > 0) return true;
+    if (diff < 0) return false;
+  }
+  return false;
+}
+
+async function checkForUpdate() {
+  if (cachedUpdate !== null) return cachedUpdate;
+  try {
+    const res = await fetch(`${SERVER}/api/downloads`, { signal: AbortSignal.timeout(5000) });
+    const data = await res.json().catch(() => ({}));
+    const current = app.getVersion();
+    const latest = String(data?.version || '').trim();
+    const downloadUrl = String(data?.downloadUrl || data?.desktop || '').trim();
+    cachedUpdate = latest && downloadUrl && isNewerVersion(latest, current)
+      ? { currentVersion: current, latestVersion: latest, downloadUrl }
+      : false;
+  } catch {
+    cachedUpdate = false;
+  }
+  return cachedUpdate;
+}
+
+function currentDeviceInfo(switchAccount = false) {
+  const platformLabel = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : process.platform;
+  return {
+    deviceName: os.hostname() || 'Desktop',
+    os: `${platformLabel} ${os.release()}`,
+    appVersion: app.getVersion(),
+    switchAccount: Boolean(switchAccount),
+  };
+}
+
 async function status() {
-  if (!hasToken()) return { signedIn: false };
+  const update = await checkForUpdate().catch(() => false);
+  const appVersion = app.getVersion();
+  if (!hasToken()) return { signedIn: false, server: SERVER, appVersion, updateAvailable: update || null };
   const me = await api('/api/auth/me').catch(() => null);
-  if (!me?.ok) return { signedIn: false };
+  if (!me?.ok) return { signedIn: false, server: SERVER, appVersion, updateAvailable: update || null };
   const credits = await api('/api/credits').then((response) => response.json()).catch(() => ({}));
-  return { signedIn: true, user: (await me.json()).user, usage: credits.usage, server: SERVER, motionReady: fs.existsSync(MOTION_DIR) };
+  return {
+    signedIn: true,
+    user: (await me.json()).user,
+    usage: credits.usage,
+    server: SERVER,
+    appVersion,
+    updateAvailable: update || null,
+    motionReady: fs.existsSync(MOTION_DIR),
+  };
 }
 
 function projectState() {
@@ -94,29 +151,63 @@ app.whenReady().then(() => {
 
   ipcMain.handle('auth:status', status);
 
-  // Signing in happens on the site, where the user already has an account.
-  ipcMain.handle('auth:start', async () => {
-    const response = await api('/api/desktop/start', { method: 'POST' });
+  async function beginDesktopSignIn(options = {}) {
+    const switchAccount = Boolean(options?.switchAccount);
+    const response = await api('/api/desktop/start', {
+      method: 'POST',
+      body: JSON.stringify(currentDeviceInfo(switchAccount)),
+    });
     const { id, code } = await response.json();
-    await shell.openExternal(`${SERVER}/desktop?code=${code}`);
+    const query = `code=${encodeURIComponent(code)}${switchAccount ? '&switch=1' : ''}`;
+    await shell.openExternal(`${SERVER}/desktop?${query}`);
     clearInterval(polling);
     const stop = Date.now() + 10 * 60 * 1000;
     polling = setInterval(async () => {
-      if (Date.now() > stop) return clearInterval(polling);
-      const result = await api(`/api/desktop/poll?id=${id}`).then((r) => r.json()).catch(() => ({}));
+      if (Date.now() > stop) {
+        clearInterval(polling);
+        send('auth:event', { type: 'expired' });
+        return;
+      }
+      const result = await api(`/api/desktop/poll?id=${encodeURIComponent(id)}`).then((r) => r.json()).catch(() => ({}));
       if (result.token) {
         clearInterval(polling);
         saveToken(result.token);
         send('auth:changed', await status());
+      } else if (result.cancelled) {
+        clearInterval(polling);
+        send('auth:event', { type: 'cancelled' });
+      } else if (result.expired) {
+        clearInterval(polling);
+        send('auth:event', { type: 'expired' });
       }
     }, 2000);
     return { code };
-  });
+  }
 
-  ipcMain.handle('auth:signout', () => {
+  async function revokeAndClearLocalSession() {
+    clearInterval(polling);
+    if (hasToken()) {
+      await api('/api/desktop/signout', { method: 'POST' }).catch(() => null);
+    }
     clearToken();
     newConversation();
-    return { signedIn: false };
+  }
+
+  // Signing in happens on the site consent page, where the user confirms which account to sign in to.
+  ipcMain.handle('auth:start', async (event, options = {}) => beginDesktopSignIn(options));
+
+  ipcMain.handle('auth:signout', async () => {
+    await revokeAndClearLocalSession();
+    return status();
+  });
+
+  ipcMain.handle('auth:switchAccount', async () => {
+    await revokeAndClearLocalSession();
+    const signedOut = await status();
+    send('auth:changed', signedOut);
+    const started = await beginDesktopSignIn({ switchAccount: true });
+    send('auth:event', { type: 'started', code: started.code });
+    return started;
   });
 
   ipcMain.handle('project:get', projectState);
@@ -157,6 +248,145 @@ app.whenReady().then(() => {
 
   ipcMain.handle('credits:get', () => api('/api/credits').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
+
+  // HEQ Link ecosystem helpers (Desktop NEVER holds HEQ_RUN_CLIENT_SECRET; all calls go via HEQ Run server)
+  ipcMain.handle('heqlink:sync', async () => {
+    try {
+      const response = await api('/api/heqlink/sync', { method: 'POST' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return { ok: false, error: data.error || 'تعذر مزامنة الحساب' };
+      const fresh = await status();
+      send('auth:changed', fresh);
+      return { ok: true, status: fresh };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بخادم HEQ Run' };
+    }
+  });
+
+  ipcMain.handle('heqlink:shareVideo', async (event, relative, options = {}) => {
+    try {
+      const cleanRel = String(relative || '').split('?')[0];
+      if (!/\.mp4$/i.test(cleanRel)) {
+        return { ok: false, code: 'INVALID_FILE', error: 'يمكن نشر ملفات MP4 فقط' };
+      }
+      const file = inside(project, cleanRel);
+      if (!fs.existsSync(file)) {
+        return { ok: false, code: 'FILE_NOT_FOUND', error: 'ملف الفيديو غير موجود على جهازك' };
+      }
+      const stat = fs.statSync(file);
+      if (stat.size <= 0 || stat.size > 200 * 1024 * 1024) {
+        return { ok: false, code: 'FILE_TOO_LARGE', error: 'حجم الفيديو يتجاوز الحد المسموح (200 ميغابايت)' };
+      }
+      const buffer = fs.readFileSync(file);
+      const description = String(options?.description || '').trim().slice(0, 1000);
+      const privacy = ['everyone', 'connections', 'none'].includes(options?.privacy_level) ? options.privacy_level : 'everyone';
+      const duration = Number(options?.duration);
+
+      const response = await api('/api/heqlink/share-video', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'video/mp4',
+          'X-Video-Description': encodeURIComponent(description),
+          'X-Video-Privacy': privacy,
+          ...(Number.isFinite(duration) && duration > 0 ? { 'X-Video-Duration': String(Math.round(duration)) } : {}),
+        },
+        body: buffer,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return {
+          ok: false,
+          code: data.code || 'SHARE_FAILED',
+          error: data.error || 'تعذر نشر الفيديو على HEQ Link',
+        };
+      }
+      return {
+        ok: true,
+        moderation_status: data.moderation_status || 'approved',
+        watch_url: data.watch_url || '',
+        video: data.video || null,
+      };
+    } catch (error) {
+      return { ok: false, code: 'SHARE_FAILED', error: error?.message || 'تعذر رفع الفيديو للنشر' };
+    }
+  });
+
+  ipcMain.handle('heqlink:agentPosts', () => api('/api/heqlink/agent-posts').then((response) => response.json()).catch(() => null));
+
+  ipcMain.handle('heqlink:confirmPublish', async (event, id, decision = {}) => {
+    const resolver = pendingPublishConfirmations.get(id);
+    if (!resolver) return { ok: false, error: 'انتهت صلاحية طلب التأكيد' };
+    pendingPublishConfirmations.delete(id);
+    resolver(decision);
+    return { ok: true };
+  });
+
+  async function publishConfirmedAgentPost(projectDir, draft, decision) {
+    if (!decision || decision.action !== 'publish') {
+      return { cancelled: true, message: 'ألغى المستخدم النشر على HEQ Link.' };
+    }
+    const content = String(decision.content ?? draft.content ?? '').trim();
+    const publishAt = decision.publish_at || null;
+    const idempotencyKey = draft.idempotency_key || randomUUID();
+
+    if (draft.kind === 'video' && draft.video_path) {
+      const file = inside(projectDir, String(draft.video_path).split('?')[0]);
+      if (!fs.existsSync(file)) return { ok: false, code: 'FILE_NOT_FOUND', error: 'ملف الفيديو غير موجود على جهازك' };
+      const stat = fs.statSync(file);
+      if (stat.size <= 0 || stat.size > 200 * 1024 * 1024) {
+        return { ok: false, code: 'FILE_TOO_LARGE', error: 'حجم الفيديو يتجاوز الحد المسموح (200 ميغابايت)' };
+      }
+      const buffer = fs.readFileSync(file);
+      const response = await api('/api/heqlink/agent-posts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'video/mp4',
+          'X-Post-Content': encodeURIComponent(content),
+          'X-Idempotency-Key': idempotencyKey,
+          ...(publishAt ? { 'X-Post-Publish-At': String(publishAt) } : {}),
+          ...(draft.source_url ? { 'X-Post-Source-Url': String(draft.source_url) } : {}),
+        },
+        body: buffer,
+      });
+      return await response.json().catch(() => ({ ok: false, error: 'تعذر إرسال الفيديو للنشر' }));
+    }
+
+    const inlineImages = [];
+    if (Array.isArray(draft.image_paths) && draft.image_paths.length) {
+      for (const rel of draft.image_paths.slice(0, 4)) {
+        const imgFile = inside(projectDir, String(rel).split('?')[0]);
+        if (!fs.existsSync(imgFile)) continue;
+        const ext = path.extname(imgFile).toLowerCase();
+        const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        inlineImages.push({
+          filename: path.basename(imgFile),
+          mimeType,
+          dataBase64: fs.readFileSync(imgFile).toString('base64'),
+        });
+      }
+    }
+
+    const response = await api('/api/heqlink/agent-posts', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: draft.kind,
+        content,
+        source_url: draft.source_url || null,
+        publish_at: publishAt,
+        idempotency_key: idempotencyKey,
+        ...(inlineImages.length ? { inline_images: inlineImages } : {}),
+      }),
+    });
+    return await response.json().catch(() => ({ ok: false, error: 'تعذر إرسال المنشور إلى HEQ Link' }));
+  }
+
+  ipcMain.handle('shell:openExternal', (event, url) => {
+    const cleanUrl = String(url || '').trim();
+    if (/^https:\/\//i.test(cleanUrl)) {
+      return shell.openExternal(cleanUrl);
+    }
+    return null;
+  });
   ipcMain.handle('recipes:list', listRecipes);
   ipcMain.handle('recipes:read', (event, name) => readRecipe(name));
   // Errors come back as data so the page can show them in its own words.
@@ -177,7 +407,48 @@ app.whenReady().then(() => {
   ipcMain.handle('recipes:folder', () => shell.openPath(userFolder()));
   ipcMain.handle('agent:send', async (event, text, model, choice = {}) => {
     try {
-      const options = { model: model === 'ultra' ? 'ultra' : 'lite', session, mode: choice.mode === 'auto' ? 'auto' : 'ask', recipe: choice.recipe ? readRecipe(choice.recipe) : null, skills: listRecipes() };
+      const confirmPublish = (draft, projectDir) =>
+        new Promise((resolve) => {
+          const MODERATION_EDITABLE_CODES = new Set([
+            'CONTENT_BLOCKED',
+            'CONTENT_MODERATION_BLOCKED',
+            'IMAGE_MODERATION_BLOCKED',
+            'INVALID_AGENT_POST',
+          ]);
+          const registerHandler = () => {
+            pendingPublishConfirmations.set(draft.id, async (decision) => {
+              const res = await publishConfirmedAgentPost(projectDir, draft, decision).catch((err) => ({
+                ok: false,
+                error: err?.message || 'تعذر إرسال المنشور',
+              }));
+              // On moderation/validation rejection, rotate idempotency_key and keep card open so user can edit and retry
+              if (
+                decision?.action === 'publish' &&
+                !res?.ok &&
+                (res?.editable || res?.new_idempotency_key || MODERATION_EDITABLE_CODES.has(res?.code))
+              ) {
+                draft.idempotency_key = randomUUID();
+                if (typeof decision.content === 'string') draft.content = decision.content;
+                registerHandler();
+                send('agent:event', { type: 'publish_rejected', id: draft.id, error: res.error || 'تم رفض المحتوى، عدّله وحاول مجدداً.' });
+                return;
+              }
+              send('agent:event', { type: 'publish_result', id: draft.id, result: res });
+              resolve(res);
+            });
+          };
+          registerHandler();
+          send('agent:event', { type: 'confirm_publish', draft });
+        });
+
+      const options = {
+        model: model === 'ultra' ? 'ultra' : 'lite',
+        session,
+        mode: choice.mode === 'auto' ? 'auto' : 'ask',
+        recipe: choice.recipe ? readRecipe(choice.recipe) : null,
+        skills: listRecipes(),
+        confirmPublish,
+      };
       await runAgent(history, String(text).slice(0, 8000), project, options, (payload) => send('agent:event', payload));
       send('agent:event', { type: 'done', project: projectState() });
     } catch (error) {
