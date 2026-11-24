@@ -13,4 +13,8 @@ const MOTION_DIR =
 const bundled = app.isPackaged ? path.join(MOTION_DIR, 'bundle') : path.resolve(__dirname, '..', 'build', 'motion-bundle');
 const MOTION_ENTRY = fs.existsSync(path.join(bundled, 'index.html')) ? bundled : 'src/index.ts';
 
-module.exports = { SERVER, MOTION_DIR, MOTION_ENTRY };
+// The production knowledge base (Markdown + INDEX.json + PowerShell helpers) ships as an extra resource,
+// outside app.asar, so PowerShell can run its scripts.
+const KB_DIR = process.env.HEQ_KB_DIR || (app.isPackaged ? path.join(process.resourcesPath, 'production-kb') : path.resolve(__dirname, '..', 'production-kb'));
+
+module.exports = { SERVER, MOTION_DIR, MOTION_ENTRY, KB_DIR };

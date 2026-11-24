@@ -422,7 +422,7 @@ app.whenReady().then(() => {
       const data = await response.json().catch(() => ({}));
       return response.ok && data?.audioBase64
         ? { ok: true, mimeType: data.mimeType || 'audio/wav', audioBase64: data.audioBase64 }
-        : { ok: false, error: data?.error || 'تعذر تحويل النص إلى صوت' };
+        : { ok: false, error: data?.error || 'تعذر تحويل النص إلى صوت', retryAfterSeconds: Number(data?.retryAfterSeconds) || 0 };
     } catch {
       return { ok: false, error: 'تعذر الاتصال بخدمة النطق الصوتي' };
     }

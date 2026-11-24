@@ -3,6 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { api } = require('./session.cjs');
 const { runTool, classifyCommandRisk } = require('./tools.cjs');
+const { KB_DIR } = require('./config.cjs');
 
 const MAX_STEPS = 45;
 
@@ -35,6 +36,7 @@ const READ_ONLY_TOOLS = new Set([
   'inspect_video_file',
   'measure_audio',
   'preview_site',
+  'search_knowledge',
 ]);
 
 class Stop extends Error {}
@@ -139,6 +141,10 @@ async function runAgent(
     const memory = readProjectMemory(project);
     if (memory) {
       parts.push({ text: `Note from the app: project memory loaded from HEQ.md:\n\n${memory}` });
+    }
+    // Where the production knowledge base and its PowerShell helpers live on this computer (for run_command).
+    if (fs.existsSync(path.join(KB_DIR, 'INDEX.json'))) {
+      parts.push({ text: `Note from the app: the production knowledge base is installed at "${KB_DIR}" (helpers in "${path.join(KB_DIR, 'scripts')}"). Use search_knowledge to find and open entries.` });
     }
   }
   if (skills.length) {

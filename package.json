@@ -58,6 +58,10 @@
       {
         "from": "build/motion-bundle",
         "to": "motion/bundle"
+      },
+      {
+        "from": "production-kb",
+        "to": "production-kb"
       }
     ],
     "win": {

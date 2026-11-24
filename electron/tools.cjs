@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { SERVER, MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
+const { SERVER, MOTION_DIR, MOTION_ENTRY, KB_DIR } = require('./config.cjs');
 const { api } = require('./session.cjs');
 const { importFiles, measureAudio, serveProject, localSources, extractVideoFrames } = require('./media.cjs');
 
@@ -179,6 +179,16 @@ function classifyCommandRisk(command) {
     /^(node|npm|npx|pnpm|yarn|python|python3|pip|git|tsc|rustc|cargo|go|java|dotnet)\s+(-v|--version|status|log|diff|branch|show|rev-parse)\b/i,
   ];
   if (!/[;&|><`]/.test(cmd) && safePatterns.some((re) => re.test(cmd))) return 'safe';
+
+  // The production knowledge base's own read/analyse helpers (contact sheets, colour moments, loudness, search).
+  // They only read media and write a picture inside the project, so they run without an approval prompt.
+  // Only the installed copy counts (a look-alike folder inside a project does not).
+  const kbScript = cmd.match(/^powershell(?:\.exe)?\s+(?:-NoProfile\s+)?-ExecutionPolicy\s+Bypass\s+-File\s+"([^"]+)"/i)?.[1];
+  if (kbScript && !/[;&|><`]/.test(cmd)) {
+    const resolved = path.resolve(kbScript).toLowerCase();
+    const allowed = ['kb.ps1', 'scripts/contact-sheet.ps1', 'scripts/find-moment.ps1', 'scripts/audio-envelope.ps1'].map((f) => path.resolve(KB_DIR, f).toLowerCase());
+    if (allowed.includes(resolved)) return 'safe';
+  }
 
   return 'standard';
 }
@@ -681,7 +691,7 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
       throw plain(`تعذر العثور على ملف الفيديو ${args.path}.`, 'missing_video');
     }
     stage('يقص لقطات الفيديو محلياً على جهازك لتحليلها');
-    const extracted = await extractVideoFrames(target, { count: args.count || 6 });
+    const extracted = await extractVideoFrames(target, { count: args.count || 6, seconds: args.seconds });
     return {
       path: args.path,
       durationSeconds: extracted.durationSeconds,
@@ -691,6 +701,10 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
       timestamps: extracted.frames.map((f) => f.second),
       pictures: extracted.frames,
     };
+  }
+  if (name === 'search_knowledge') {
+    stage('يبحث في معرفة الإنتاج');
+    return require('./knowledge.cjs').searchKnowledge(args);
   }
   if (name === 'read_skill') {
     const skill = require('./recipes.cjs').readRecipe(String(args.name || '').replace(/^\/+/, ''));

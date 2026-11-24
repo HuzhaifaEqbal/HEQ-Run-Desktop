@@ -174,7 +174,25 @@ async function buildScene(project, plan, sceneIndex, scene, ticks) {
       const aspect = extra.src ? await shapeOf(project, extra.src) : 1;
       let element;
       if (extra.type === 'phone') {
-        element = { ...base, type: 'video', src: extra.src, frame: 'phone', tilt: -18, rate: extra.rate || 1, x: ex, y: 62, w: 46, h: 56, color: '#FFFFFF', size: 60, enter: 'right', at: round(at), dur: 0.45 };
+        // trim: where the clip starts. sync_second + sync_word: a moment inside the clip (a compass turning green,
+        // a highlight, a toast) is made to land exactly when that word is spoken, by adjusting the playback speed.
+        let trim = Math.max(0, Number(extra.trim) || 0);
+        let rate = Number(extra.rate) || 1;
+        const syncSecond = Number(extra.sync_second);
+        const syncAt = Number.isFinite(syncSecond)
+          ? placed.words.find((word) => bare(word.w).includes(bare(extra.sync_word || extra.at_word || '')))?.t
+          : undefined;
+        if (syncAt !== undefined && syncSecond > trim && syncAt > at + 0.2) {
+          const wait = syncAt - at;
+          const needed = (syncSecond - trim) / wait;
+          // Readable speeds only; when the in-point is too early or too late for that, move the in-point instead.
+          rate = round(Math.min(2.2, Math.max(0.35, needed)));
+          if (rate !== round(needed)) trim = Math.max(0, syncSecond - wait * rate);
+          // The moment itself: a short white flash and a hit, like a cut on the beat.
+          elements.push({ ...base, type: 'glow', x: ex, y: 60, w: 120, h: 80, color: '#FFFFFF', opacity: 0.75, size: 60, enter: 'fade', at: round(syncAt - 0.03), dur: 0.08, exit: 'fade', exitAt: round(syncAt + 0.25) });
+          sfx.push({ at: round(syncAt - 0.02), kind: 'hit', volume: 0.4 });
+        }
+        element = { ...base, type: 'video', src: extra.src, frame: 'phone', tilt: -18, trim: round(trim), rate, x: ex, y: 62, w: 46, h: 56, color: '#FFFFFF', size: 60, enter: 'right', at: round(at), dur: 0.45 };
       } else if (extra.type === 'logo') {
         element = { ...base, type: 'image', src: extra.src, fit: 'contain', x: ex, y: 58, w: 46, h: round((46 * 1080) / 1920), color: '#FFFFFF', size: 60, enter: 'spin', at: round(at), dur: 0.6 };
       } else {

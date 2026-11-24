@@ -1,0 +1,83 @@
+{
+  "about": "Tool cards for video production in HEQ Run. Each card: what it is for, how to call it, and known traps. <KB> = this knowledge base folder; <FF> = %LOCALAPPDATA%\\Programs\\heq-run-desktop\\resources\\motion\\node_modules\\@remotion\\compositor-win32-x64-msvc (ffmpeg.exe, ffprobe.exe).",
+  "tools": [
+    {
+      "id": "tool.measure_audio", "kind": "heq-tool", "stage": "audio",
+      "for": "Phrases (start/end) of a voice file and estimated word starts when given the exact text.",
+      "call": "measure_audio { path, text }",
+      "traps": ["Word times are spread by letter count, not recognised. matched:false = estimated; tell the user.", "A sigh/laugh at the start is counted as a phrase (see recipes/reaction-lines.md).", "Split the text at real pauses (… ، ؟ !) so phrase counts match."]
+    },
+    {
+      "id": "tool.compose_video", "kind": "heq-tool", "stage": "edit",
+      "for": "Builds the whole dialogue video from lines, pictures and extras; places stations, words, camera, effects.",
+      "call": "compose_video { name, intro?, scenes:[{colors, transition, lines:[{speaker, audio, text, picture, glow, bar, extras:[{type, src, at_word, tap_word, tap_x, tap_y, rate, trim, sync_second, sync_word}]}]}], outro?, ticks }",
+      "traps": ["It is the first draft, not the final cut: refine camera keys, text looks, clip trims and synced moments by hand afterwards.", "Give it the exact text of each recording."]
+    },
+    {
+      "id": "tool.check_video", "kind": "heq-tool", "stage": "qa",
+      "for": "Overlaps and cut edges list + up to 8 frames at seconds you choose.",
+      "call": "check_video { spec, seconds:[...] }",
+      "traps": ["Ask for frames at camera hops + 0.3 s and big words + 0.25 s, not random seconds."]
+    },
+    {
+      "id": "tool.inspect_video_file", "kind": "heq-tool", "stage": "assets",
+      "for": "Recognise a video: duration, resolution, up to 8 frames, evenly spaced or at exact seconds.",
+      "call": "inspect_video_file { path, count } or { path, seconds:[9.0, 9.2, 14.0] }",
+      "traps": ["8 frames max; for choosing cut points over a long recording use scripts/contact-sheet.ps1 first, then seconds to confirm."]
+    },
+    {
+      "id": "tool.search_knowledge", "kind": "heq-tool", "stage": "any",
+      "for": "Search this knowledge base and open an entry, read-only, no approval.",
+      "call": "search_knowledge { query, stage?, type? }  then  search_knowledge { open: \"<id>\" }",
+      "traps": ["Empty query lists every entry."]
+    },
+    {
+      "id": "tool.import_files", "kind": "heq-tool", "stage": "assets",
+      "for": "Copies the user's folder into assets/<folder> with sizes and lengths.",
+      "call": "import_files { from }",
+      "traps": ["Files over 300 MB are skipped; report skipped files."]
+    },
+    {
+      "id": "tool.render_video", "kind": "heq-tool", "stage": "render",
+      "for": "Renders the JSON spec to MP4 locally.",
+      "call": "render_video { spec }",
+      "traps": ["Run check_video and fix first."]
+    },
+    {
+      "id": "tool.contact-sheet", "kind": "script", "stage": "assets",
+      "for": "One image with a frame every N seconds, each labelled with its second. Choose cut points without watching.",
+      "call": "powershell -ExecutionPolicy Bypass -File \"<KB>\\scripts\\contact-sheet.ps1\" -Video assets\\x\\rec.mp4 -Step 2 -Out work\\sheets\\rec.png [-From 6 -To 12]",
+      "traps": ["Step 2 for overview, 0.5 for a short segment.", "Also use it on the rendered MP4 for a one-look QA."]
+    },
+    {
+      "id": "tool.find-moment", "kind": "script", "stage": "assets",
+      "for": "When does a colour appear in a region of a recording (compass green, button gold, toast).",
+      "call": "powershell -ExecutionPolicy Bypass -File \"<KB>\\scripts\\find-moment.ps1\" -Video clip.mp4 -Region \"l,t,r,b\" -Pick 14.2   then   -Color \"#186048\" -Tolerance 40 -From 7 -To 18 -Step 0.25",
+      "traps": ["Run -Pick first at a second where the state is visible to learn the real colour.", "Choose the longest span."]
+    },
+    {
+      "id": "tool.audio-envelope", "kind": "script", "stage": "audio",
+      "for": "Loudness over time + voiced spans of any audio/video: where speech or app sound starts, safe cut points, line boundaries in a long take.",
+      "call": "powershell -ExecutionPolicy Bypass -File \"<KB>\\scripts\\audio-envelope.ps1\" -File clip.mp4 -Window 0.1 [-Threshold 0.035 -MergeGap 0.26]",
+      "traps": ["Level 0–2 = silence; cut there.", "Quiet phone recordings have a low peak; raise gain when extracting."]
+    },
+    {
+      "id": "tool.ffmpeg", "kind": "binary", "stage": "assets",
+      "for": "Cut, crop, scale, re-encode, extract audio, change volume.",
+      "call": "& \"<FF>\\ffmpeg.exe\" -v error -y -ss 16 -i in.mp4 -t 18 -vf \"crop=1080:2220:0:120\" -c:v libx264 -crf 16 -preset veryfast -pix_fmt yuv420p -r 30 -an out.mp4",
+      "traps": ["Engine build HAS crop, scale, volume, silencedetect, concat; LACKS fps, drawtext, afade, tile, select, pad, whisper.", "Pipe frames with -f image2pipe -c:v mjpeg - if writing files is blocked.", "Re-encode for frame-exact cuts."]
+    },
+    {
+      "id": "tool.ffprobe", "kind": "binary", "stage": "assets",
+      "for": "Duration, resolution, streams.",
+      "call": "& \"<FF>\\ffprobe.exe\" -v error -show_entries format=duration:stream=codec_type,width,height -of csv=p=0 file.mp4",
+      "traps": []
+    },
+    {
+      "id": "tool.powershell", "kind": "shell", "stage": "any",
+      "for": "The run_command shell on Windows (PowerShell 5.1).",
+      "call": "run_command { command }",
+      "traps": ["No && or ||; use ; or if ($?) { }.", "Quote every path (spaces, Arabic letters).", "Never splat a one-element array (@a with \"-an\" breaks into characters); pass arguments explicitly.", "Write files with -Encoding utf8.", "Get-Content / Get-ChildItem run without approval; other commands may ask the user in safe-approval mode — batch work into one command."]
+    }
+  ]
+}

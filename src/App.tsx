@@ -175,7 +175,7 @@ declare global {
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
       stt?: (payload: { audioBase64: string; mimeType: string }) => Promise<{ ok: boolean; text?: string; error?: string }>;
-      tts?: (payload: { text: string; voice?: string }) => Promise<{ ok: boolean; mimeType?: string; audioBase64?: string; error?: string }>;
+      tts?: (payload: { text: string; voice?: string }) => Promise<{ ok: boolean; mimeType?: string; audioBase64?: string; error?: string; retryAfterSeconds?: number }>;
       credits: () => Promise<any>;
       syncHeqLink: () => Promise<{ ok: boolean; status?: Status; error?: string }>;
       shareVideoToHeqLink: (
@@ -996,6 +996,8 @@ export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ttsRunIdRef = useRef(0);
   const ttsCacheRef = useRef<Map<string, string>>(new Map());
+  // When the server's voice service is down (e.g. its credits ran out), skip it until this time and use the system voice.
+  const ttsServerDownUntilRef = useRef(0);
   const [fileQuery, setFileQuery] = useState('');
   const [activeFile, setActiveFile] = useState<{ path: string; content: string; error?: string } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -1556,7 +1558,8 @@ export function App() {
 
     const runId = ++ttsRunIdRef.current;
 
-    const fallbackLocalSpeech = () => {
+    // The system voice (Windows speech) reads `text`: the whole reply, or what is left when the server voice stops mid-way.
+    const fallbackLocalSpeech = (text: string = cleanText) => {
       try {
         if (!('speechSynthesis' in window) || ttsRunIdRef.current !== runId) {
           stopSpeaking();
@@ -1564,8 +1567,12 @@ export function App() {
         }
         setTtsLoadingIdx(null);
         setSpeakingIdx(idx);
-        const utter = new SpeechSynthesisUtterance(cleanText);
-        utter.lang = /[\u0600-\u06FF]/.test(cleanText) ? 'ar-SA' : 'en-US';
+        const utter = new SpeechSynthesisUtterance(text);
+        const arabic = /[\u0600-\u06FF]/.test(text);
+        utter.lang = arabic ? 'ar-SA' : 'en-US';
+        // Prefer an installed voice of that language (Windows ships Arabic voices such as "Microsoft Hoda/Naayf").
+        const voice = window.speechSynthesis.getVoices().find((v) => v.lang?.toLowerCase().startsWith(arabic ? 'ar' : 'en'));
+        if (voice) utter.voice = voice;
         const pulseTimer = setInterval(() => {
           if (ttsRunIdRef.current !== runId) {
             clearInterval(pulseTimer);
@@ -1587,7 +1594,7 @@ export function App() {
       }
     };
 
-    if (!window.heq.tts) {
+    if (!window.heq.tts || Date.now() < ttsServerDownUntilRef.current) {
       fallbackLocalSpeech();
       return;
     }
@@ -1599,22 +1606,31 @@ export function App() {
     const fetchChunkAudio = async (chunkText: string): Promise<string | null> => {
       const cached = ttsCacheRef.current.get(chunkText);
       if (cached) return cached;
+      if (Date.now() < ttsServerDownUntilRef.current) return null;
       const res = await window.heq.tts!({ text: chunkText }).catch(() => null);
-      if (!res?.ok || !res.audioBase64) return null;
+      if (!res?.ok || !res.audioBase64) {
+        // voice_billing = the server's voice credits ran out: stop asking it for a while (default 30 min).
+        if (res?.error === 'voice_billing') ttsServerDownUntilRef.current = Date.now() + (res.retryAfterSeconds || 1800) * 1000;
+        else if (res?.error === 'tts_failed') ttsServerDownUntilRef.current = Date.now() + 30_000;
+        return null;
+      }
       const dataUri = `data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`;
       ttsCacheRef.current.set(chunkText, dataUri);
       return dataUri;
     };
 
-    // Start fetching Sentence 1 immediately, and kick off Sentence 2+ prefetch in parallel
-    const promises = chunks.map((c) => fetchChunkAudio(c));
+    // Sentence 1 first; only when the server voice works, prefetch the rest in parallel
+    // (otherwise a failing service would be hit once per sentence at the same time).
+    const first = fetchChunkAudio(chunks[0]);
+    const firstUri = await first;
+    const promises: Promise<string | null>[] = [Promise.resolve(firstUri), ...(firstUri ? chunks.slice(1).map((c) => fetchChunkAudio(c)) : [])];
 
-    for (let cIdx = 0; cIdx < promises.length; cIdx++) {
-      const dataUri = await promises[cIdx];
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      const dataUri = cIdx < promises.length ? await promises[cIdx] : null;
       if (ttsRunIdRef.current !== runId) return;
       if (!dataUri) {
-        if (cIdx === 0) fallbackLocalSpeech();
-        else stopSpeaking();
+        // Continue with the system voice from this sentence on, instead of going silent mid-reply.
+        fallbackLocalSpeech(chunks.slice(cIdx).join(' '));
         return;
       }
 

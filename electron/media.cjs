@@ -216,7 +216,7 @@ function localSources(value, project, port) {
 }
 
 // Extracts evenly-spaced JPEG key frames + metadata from any local video file on the user's PC using bundled FFmpeg/FFprobe.
-async function extractVideoFrames(filePath, { count = 6 } = {}) {
+async function extractVideoFrames(filePath, { count = 6, seconds: wanted = null } = {}) {
   const frameCount = Math.min(Math.max(Number(count) || 6, 1), 8);
   let durationSeconds = 0;
   let width = 0;
@@ -241,7 +241,15 @@ async function extractVideoFrames(filePath, { count = 6 } = {}) {
 
   const effectiveDur = durationSeconds > 0.2 ? durationSeconds : 6;
   const timestamps = [];
-  for (let i = 0; i < frameCount; i++) {
+  // Exact seconds when the agent asks for them (choosing cut points, checking a moment); otherwise evenly spaced.
+  if (Array.isArray(wanted) && wanted.length) {
+    for (const s of wanted.slice(0, 8)) {
+      const t = Math.max(0, Math.min(effectiveDur - 0.05, Math.round(Number(s) * 100) / 100));
+      if (Number.isFinite(t) && !timestamps.includes(t)) timestamps.push(t);
+    }
+  }
+  const evenly = !timestamps.length;
+  for (let i = 0; evenly && i < frameCount; i++) {
     const ratio = frameCount === 1 ? 0.25 : 0.06 + (i / (frameCount - 1)) * 0.86;
     const t = Math.max(0, Math.min(effectiveDur - 0.05, Math.round(effectiveDur * ratio * 100) / 100));
     if (!timestamps.includes(t)) timestamps.push(t);
