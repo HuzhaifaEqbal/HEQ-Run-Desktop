@@ -22,29 +22,50 @@ export function installDevBridgeIfNeeded() {
   const mockBrowserShot =
     'data:image/svg+xml;utf8,' +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="520">
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 760" width="420" height="760">
         <defs>
-          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#0b0c18"/><stop offset="100%" stop-color="#14132b"/></linearGradient>
-          <linearGradient id="acc" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#9d93ff"/><stop offset="100%" stop-color="#4cd4e8"/></linearGradient>
+          <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0b0b0f"/><stop offset="100%" stop-color="#131318"/></linearGradient>
         </defs>
-        <rect width="800" height="520" fill="url(#bg)"/>
-        <rect x="28" y="24" width="744" height="44" rx="12" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.1)"/>
-        <circle cx="54" cy="46" r="6" fill="#5fd39a"/><rect x="74" y="38" width="140" height="16" rx="5" fill="rgba(255,255,255,0.18)"/>
-        <rect x="650" y="34" width="102" height="24" rx="12" fill="url(#acc)"/>
-        <rect x="200" y="112" width="400" height="28" rx="8" fill="url(#acc)" opacity="0.92"/>
-        <rect x="240" y="156" width="320" height="14" rx="6" fill="rgba(255,255,255,0.22)"/>
-        <rect x="44" y="214" width="224" height="136" rx="16" fill="rgba(255,255,255,0.04)" stroke="rgba(157,147,255,0.35)"/>
-        <rect x="288" y="214" width="224" height="136" rx="16" fill="rgba(255,255,255,0.04)" stroke="rgba(76,212,232,0.35)"/>
-        <rect x="532" y="214" width="224" height="136" rx="16" fill="rgba(255,255,255,0.04)" stroke="rgba(95,211,154,0.35)"/>
-        <rect x="64" y="236" width="110" height="14" rx="5" fill="#cbc5ff"/>
-        <rect x="64" y="264" width="176" height="10" rx="4" fill="rgba(255,255,255,0.16)"/>
-        <rect x="308" y="236" width="120" height="14" rx="5" fill="#9cebf7"/>
-        <rect x="308" y="264" width="176" height="10" rx="4" fill="rgba(255,255,255,0.16)"/>
-        <rect x="552" y="236" width="118" height="14" rx="5" fill="#8ef0be"/>
-        <rect x="552" y="264" width="176" height="10" rx="4" fill="rgba(255,255,255,0.16)"/>
-        <rect x="44" y="376" width="712" height="110" rx="16" fill="rgba(10,11,20,0.8)" stroke="rgba(255,255,255,0.08)"/>
-        <text x="68" y="412" fill="#5fd39a" font-family="monospace" font-size="14">✓ localhost:3000 loaded (200 OK) — 0 console errors</text>
-        <text x="68" y="440" fill="#cbc5ff" font-family="monospace" font-size="13">[1] button "ابدأ الآن"   [2] input "ابحث في المشاريع"   [3] tab "اللوحة"</text>
+        <rect width="420" height="760" fill="url(#bg)"/>
+        <rect x="16" y="16" width="388" height="44" rx="12" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.1)"/>
+        <circle cx="38" cy="38" r="5" fill="#46c989"/>
+        <rect x="54" y="31" width="110" height="14" rx="5" fill="rgba(255,255,255,0.2)"/>
+        <rect x="316" y="27" width="74" height="22" rx="11" fill="#ffffff"/>
+        <text x="353" y="42" text-anchor="middle" fill="#09090b" font-family="sans-serif" font-size="11" font-weight="600">ابدأ الآن</text>
+
+        <text x="210" y="114" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="22" font-weight="700">HEQ Run Web App</text>
+        <text x="210" y="142" text-anchor="middle" fill="rgba(255,255,255,0.58)" font-family="sans-serif" font-size="12">معاينة حية بملء الارتفاع داخل لوحة المتصفح</text>
+
+        <rect x="20" y="172" width="380" height="118" rx="14" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.12)"/>
+        <rect x="36" y="192" width="120" height="12" rx="4" fill="rgba(255,255,255,0.85)"/>
+        <rect x="36" y="216" width="340" height="9" rx="4" fill="rgba(255,255,255,0.18)"/>
+        <rect x="36" y="234" width="280" height="9" rx="4" fill="rgba(255,255,255,0.14)"/>
+        <rect x="36" y="256" width="96" height="20" rx="10" fill="rgba(255,255,255,0.12)"/>
+
+        <rect x="20" y="308" width="182" height="126" rx="14" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.1)"/>
+        <rect x="36" y="328" width="84" height="11" rx="4" fill="rgba(255,255,255,0.8)"/>
+        <rect x="36" y="352" width="144" height="8" rx="4" fill="rgba(255,255,255,0.16)"/>
+        <rect x="36" y="368" width="118" height="8" rx="4" fill="rgba(255,255,255,0.12)"/>
+        <text x="36" y="414" fill="#46c989" font-family="monospace" font-size="18" font-weight="700">99.9%</text>
+
+        <rect x="218" y="308" width="182" height="126" rx="14" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.1)"/>
+        <rect x="234" y="328" width="92" height="11" rx="4" fill="rgba(255,255,255,0.8)"/>
+        <rect x="234" y="352" width="144" height="8" rx="4" fill="rgba(255,255,255,0.16)"/>
+        <rect x="234" y="368" width="110" height="8" rx="4" fill="rgba(255,255,255,0.12)"/>
+        <text x="234" y="414" fill="#ffffff" font-family="monospace" font-size="18" font-weight="700">18/18</text>
+
+        <rect x="20" y="452" width="380" height="156" rx="14" fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.1)"/>
+        <rect x="36" y="472" width="140" height="11" rx="4" fill="rgba(255,255,255,0.72)"/>
+        <rect x="36" y="498" width="348" height="32" rx="8" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.08)"/>
+        <text x="50" y="518" fill="rgba(255,255,255,0.72)" font-family="monospace" font-size="11">[1] button "ابدأ الآن"  •  [2] input "بحث"</text>
+        <rect x="36" y="542" width="348" height="46" rx="8" fill="rgba(0,0,0,0.45)" stroke="rgba(255,255,255,0.08)"/>
+        <text x="50" y="569" fill="#46c989" font-family="monospace" font-size="11">✓ localhost:3000 (200 OK) — 0 errors</text>
+
+        <rect x="20" y="626" width="380" height="114" rx="14" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.08)"/>
+        <rect x="36" y="646" width="160" height="10" rx="4" fill="rgba(255,255,255,0.5)"/>
+        <rect x="36" y="668" width="340" height="8" rx="4" fill="rgba(255,255,255,0.12)"/>
+        <rect x="36" y="686" width="290" height="8" rx="4" fill="rgba(255,255,255,0.1)"/>
+        <rect x="36" y="708" width="120" height="14" rx="7" fill="rgba(255,255,255,0.14)"/>
       </svg>`
     );
 
@@ -103,7 +124,25 @@ export function installDevBridgeIfNeeded() {
     emitAgent({
       type: 'tool_done',
       id: id4,
-      result: { url: 'http://localhost:3000', title: 'HEQ Run App — Local Preview', consoleErrors: 0 },
+      result: {
+        url: 'http://localhost:3000',
+        title: 'HEQ Run App — Local Preview',
+        consoleErrors: 0,
+        video:
+          'data:image/svg+xml;utf8,' +
+          encodeURIComponent(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="640">
+              <defs><linearGradient id="vbg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#141418"/><stop offset="100%" stop-color="#070709"/></linearGradient></defs>
+              <rect width="360" height="640" fill="url(#vbg)"/>
+              <circle cx="180" cy="240" r="56" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)"/>
+              <polygon points="168,218 206,240 168,262" fill="#ffffff"/>
+              <text x="180" y="346" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="22" font-weight="600">HEQ Motion 9:16</text>
+              <text x="180" y="378" text-anchor="middle" fill="rgba(255,255,255,0.55)" font-family="monospace" font-size="13">00:30 • 1080×1920</text>
+              <rect x="28" y="592" width="304" height="5" rx="3" fill="rgba(255,255,255,0.16)"/>
+              <rect x="28" y="592" width="132" height="5" rx="3" fill="#ffffff"/>
+            </svg>`
+          ),
+      },
     });
     emitBrowser({
       open: true,
@@ -122,7 +161,7 @@ export function installDevBridgeIfNeeded() {
   (window as any).heq = {
     status: async () => ({
       signedIn: true,
-      appVersion: '0.4.0',
+      appVersion: '0.4.1',
       server: 'https://heq-run-6hf7.onrender.com',
       motionReady: true,
       user: {

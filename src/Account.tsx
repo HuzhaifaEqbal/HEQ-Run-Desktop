@@ -43,6 +43,7 @@ type Props = {
   server?: string;
   appVersion?: string;
   planName: string;
+  usage?: { remaining: number; limit: number; bonus?: number };
   tone: TonePreference;
   onToneChange: (tone: TonePreference) => void;
   defaultMode: DefaultAgentMode;
@@ -62,6 +63,7 @@ export function Account({
   server = 'https://heq-run-6hf7.onrender.com',
   appVersion,
   planName,
+  usage,
   tone,
   onToneChange,
   defaultMode,
@@ -164,6 +166,11 @@ export function Account({
               <div className="settings-profile-sub">
                 {user?.heq_id && <span className="heq-handle" dir="ltr">@{user.heq_id}</span>}
                 <span className="muted small" dir="ltr">{email || user?.email}</span>
+                {usage && (
+                  <span className="muted small" dir="ltr">
+                    · الرصيد: {usage.remaining + (usage.bonus || 0)} / {usage.limit + (usage.bonus || 0)}
+                  </span>
+                )}
               </div>
             </div>
           </div>

@@ -368,6 +368,7 @@ const ICONS = {
   moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
   mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8',
   volume: 'M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14',
+  menu: 'M4 7h16M4 12h16M4 17h16',
 };
 
 function toolIconPath(name: string): string {
@@ -385,12 +386,16 @@ function Menu({
   className = '',
   up = false,
   alignStart = false,
+  hideChevron = false,
+  title,
   children,
 }: {
   label: ReactNode;
   className?: string;
   up?: boolean;
   alignStart?: boolean;
+  hideChevron?: boolean;
+  title?: string;
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -403,9 +408,9 @@ function Menu({
   }, [open]);
   return (
     <div className="menu" ref={box}>
-      <button type="button" className={`btn-ghost menu-button ${className}`} onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button type="button" className={`btn-ghost menu-button ${className}`} onClick={() => setOpen(!open)} aria-expanded={open} title={title}>
         {label}
-        <Icon d={ICONS.chevron} size={14} />
+        {!hideChevron && <Icon d={ICONS.chevron} size={14} />}
       </button>
       {open && (
         <div className={`menu-list glass-strong ${up ? 'menu-up' : ''} ${alignStart ? 'menu-start' : ''}`}>
@@ -516,11 +521,12 @@ function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
   const isTerminal = step.name === 'run_command';
   const isBrowser = step.name.startsWith('browser_');
   const hasDiff = Boolean(step.diff?.preview);
-  const [open, setOpen] = useState(() => hasDiff || step.state === 'failed' || (isTerminal && Boolean(step.output)));
+  // Calm & minimal by default (collapsed like Antigravity's compact activity rows; auto-opens only on error).
+  const [open, setOpen] = useState(() => step.state === 'failed');
 
   useEffect(() => {
-    if (hasDiff || step.state === 'failed') setOpen(true);
-  }, [hasDiff, step.state]);
+    if (step.state === 'failed') setOpen(true);
+  }, [step.state]);
 
   const target = String(step.args.command || step.args.url || step.args.path || step.args.query || step.args.pattern || step.args.spec || step.args.name || '');
   const title =
@@ -532,8 +538,8 @@ function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
   return (
     <div className={`tool-flow ${step.state}`}>
       <button type="button" className="tool-flow-head" onClick={() => setOpen(!open)}>
-        <span className={`tool-node ${step.state}`}>
-          {step.state === 'running' ? <span className="spinner-ring" /> : <Icon d={toolIconPath(step.name)} size={13} />}
+        <span className={`tool-glyph ${step.state}`}>
+          {step.state === 'running' ? <span className="spinner-ring" /> : <Icon d={toolIconPath(step.name)} size={14} />}
         </span>
         <span className="tool-flow-title">{title}</span>
         {target && <code className="tool-flow-target">{target}</code>}
@@ -545,8 +551,8 @@ function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
             </span>
           )}
           {isTerminal && step.state !== 'running' && typeof step.exitCode === 'number' && (
-            <span className={`exit-pill ${step.exitCode === 0 ? 'ok' : 'bad'}`} dir="ltr">
-              {step.exitCode === 0 ? '✓ 0' : `✕ ${step.exitCode}`}
+            <span className={`exit-text ${step.exitCode === 0 ? 'ok' : 'bad'}`} dir="ltr">
+              {step.exitCode === 0 ? '✓' : `✕ ${step.exitCode}`}
             </span>
           )}
           {typeof step.durationMs === 'number' && step.durationMs > 0 && (
@@ -563,7 +569,7 @@ function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
                 onOpenBrowser();
               }}
             >
-              عرض المتصفح
+              المتصفح
             </span>
           )}
           <span className={`chev ${open ? 'open' : ''}`}>
@@ -948,7 +954,13 @@ export function App() {
   const [page, setPage] = useState<Page>('chat');
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
   const [showInspector, setShowInspector] = useState(() => remembered('panel.preview', true));
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('browser');
+  const [filesWidth, setFilesWidth] = useState(() => {
+    try { return Math.min(360, Math.max(175, Number(localStorage.getItem('panel.files.w')) || 230)); } catch { return 230; }
+  });
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    try { return Math.min(540, Math.max(240, Number(localStorage.getItem('panel.inspector.w')) || 300)); } catch { return 300; }
+  });
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('preview');
   const [browserState, setBrowserState] = useState<BrowserState>({ open: false, url: '', title: '', loading: false, consoleCount: 0, screenshot: '' });
   const [browserUrlInput, setBrowserUrlInput] = useState('http://localhost:3000');
   const [manualTerms, setManualTerms] = useState<ManualTerminalEntry[]>([]);
@@ -1115,7 +1127,8 @@ export function App() {
           detail: JSON.stringify(event.result, null, 2).slice(0, 2200),
         }));
         if (event.result?.video) {
-          setVideo(`${event.result.video}?t=${Date.now()}`);
+          const v = String(event.result.video);
+          setVideo(v.startsWith('data:') ? v : `${v}?t=${Date.now()}`);
           setSite('');
           setInspectorTab('preview');
           setShowInspector(true);
@@ -1201,6 +1214,31 @@ export function App() {
   }, [theme]);
   useEffect(() => { remember('panel.files', showFiles); }, [showFiles]);
   useEffect(() => { remember('panel.preview', showInspector); }, [showInspector]);
+  useEffect(() => { rememberStr('panel.files.w', String(filesWidth)); }, [filesWidth]);
+  useEffect(() => { rememberStr('panel.inspector.w', String(inspectorWidth)); }, [inspectorWidth]);
+
+  const startResize = (which: 'files' | 'inspector', startX: number) => {
+    const startW = which === 'files' ? filesWidth : inspectorWidth;
+    const onMove = (e: MouseEvent) => {
+      // RTL layout: files panel is on the right (dragging left increases width); inspector is on the left (dragging right increases width)
+      const dx = e.clientX - startX;
+      if (which === 'files') {
+        setFilesWidth(Math.min(360, Math.max(170, Math.round(startW - dx))));
+      } else {
+        setInspectorWidth(Math.min(560, Math.max(230, Math.round(startW + dx))));
+      }
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   useEffect(() => {
     const latest = (project?.files || []).filter((file) => file.path.endsWith('.mp4')).pop();
@@ -1215,6 +1253,7 @@ export function App() {
     if (p === 'account' || p === 'plans' || p === 'history') setPage(p);
     const tParam = params.get('theme');
     if (tParam === 'light' || tParam === 'dark') setTheme(tParam);
+    const tabParam = params.get('tab') as InspectorTab | null;
     if (params.get('demo') === '1') {
       const t = setTimeout(() => {
         setSteps([{ kind: 'user', text: 'طوّر طبقة التوجيه الهجين في المشروع وشغّل اختبارات التحقق والبناء عبر الطرفية.' }]);
@@ -1228,7 +1267,7 @@ export function App() {
         window.heq.readFile?.('server/providers.js').then((res) => {
           if (res?.ok && typeof res.content === 'string') setActiveFile({ path: 'server/providers.js', content: res.content });
         });
-        setInspectorTab('browser');
+        setInspectorTab(tabParam || 'preview');
       }, 220);
       return () => clearTimeout(t);
     }
@@ -1426,27 +1465,22 @@ export function App() {
   };
 
   const mood = working ? 'generating' : busy ? 'thinking' : cheer ? 'success' : 'idle';
-  const hasHeqMemory = (project?.files || []).some((f) => f.path === 'HEQ.md');
+  const firstUserMsg = steps.find((s): s is Extract<Step, { text: string }> => s.kind === 'user')?.text?.trim() || '';
+  const topContextLabel =
+    page === 'chat'
+      ? [project?.name, firstUserMsg ? firstUserMsg.slice(0, 42) + (firstUserMsg.length > 42 ? '…' : '') : ''].filter(Boolean).join(' · ')
+      : PAGE_TITLES[page];
 
   return (
     <div className="shell">
-      <header className="top glass">
+      <header className="top">
         <div className="top-side">
-          <button
-            className={`icon-button ${showFiles ? 'on' : ''}`}
-            onClick={() => setShowFiles(!showFiles)}
-            title="مستكشف المشروع"
-            aria-pressed={showFiles}
-          >
-            <Icon d={ICONS.folder} />
-          </button>
-
           <Menu
             className="brand-button"
             alignStart
             label={
               <span className="brand">
-                <Mark size={24} />
+                <Mark size={22} />
                 <span>HEQ Run</span>
               </span>
             }
@@ -1458,7 +1492,7 @@ export function App() {
                     ['chat', 'مساحة العمل والمحادثة', 'برمجة، طرفية، مواقع، وفيديوهات مع هجين'],
                     ['history', 'المحادثات والمشاريع', 'العودة إلى محادثة سابقة أو مشروع آخر'],
                     ['plans', 'الخطط والرصيد', 'رصيدك اليومي ومزايا باقات منظومة HEQ'],
-                    ['account', 'الإعدادات والمهارات', 'الحساب، أسلوب هجين، والمهارات المخصصة'],
+                    ['account', 'الإعدادات والمهارات', 'الحساب، المظهر، أسلوب هجين، والمهارات المخصصة'],
                   ] as const
                 ).map(([id, title, hint]) => (
                   <button key={id} className={`menu-item ${page === id ? 'active' : ''}`} onClick={() => (close(), setPage(id))}>
@@ -1470,90 +1504,114 @@ export function App() {
             )}
           </Menu>
 
-          {page === 'chat' && project && (
-            <button
-              type="button"
-              className="project-pill"
-              onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
-              title={project.dir}
-            >
-              <span className="project-dot" />
-              <span>{project.name}</span>
-              {hasHeqMemory && <span className="mem-chip">HEQ.md</span>}
-            </button>
+          {topContextLabel && (
+            <span className="top-context-name" title={project?.dir || topContextLabel}>
+              {topContextLabel}
+            </span>
           )}
         </div>
 
-        <div className="page-title">{PAGE_TITLES[page]}</div>
-
         <div className="top-side end">
-          {page === 'chat' && (
-            <button type="button" className="btn-ghost compact-btn" onClick={newChat} disabled={busy} title="محادثة جديدة">
-              <Icon d={ICONS.plus} size={15} />
-              <span>جديدة</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
-            title={theme === 'dark' ? 'التبديل إلى الوضع الفاتح (أبيض)' : 'التبديل إلى الوضع الداكن (أسود)'}
-            aria-label="تبديل المظهر"
-          >
-            <Icon d={theme === 'dark' ? ICONS.sun : ICONS.moon} size={16} />
-          </button>
-
-          <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={24} /><span dir="ltr">{left}</span></span>}>
-            {() => (
-              <div className="usage-menu">
-                <Bar label={`الرصيد اليومي: ${left} من ${total}`} value={left} limit={total} left />
-                <p className="muted small renew">يتجدد بعد {untilRenewal(now)}</p>
-                <Bar label="ذاكرة السياق" value={context.used} limit={context.limit || limits?.context || 0} hint={`${tokens(context.used)} / ${tokens(context.limit || limits?.context || 0)}`} />
-                <Bar label="استهلاك الجلسة" value={session.used} limit={session.limit || limits?.session || 0} hint={`${tokens(session.used)} / ${tokens(session.limit || limits?.session || 0)}`} />
-                <p className="muted small renew">استهلكت هذه الجلسة {session.credits} رصيد</p>
-              </div>
-            )}
-          </Menu>
-
           <Menu
-            label={
-              <span className="account-trigger">
-                {status.user?.avatar ? (
-                  <img src={status.user.avatar} alt="" className="avatar-img" />
-                ) : (
-                  <span className="avatar-fallback sm">{(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}</span>
-                )}
-                <span className="account-trigger-name">{status.user?.name || 'حسابي'}</span>
-                <span className="pill">{PLAN_NAMES[usage?.plan || 'free'] || usage?.plan}</span>
-              </span>
-            }
+            hideChevron
+            className="top-menu-trigger"
+            title="القائمة والحساب"
+            label={<Icon d={ICONS.menu} size={18} />}
           >
             {(close) => (
               <div className="account-menu">
-                <div className="account-menu-head">
+                <button
+                  type="button"
+                  className="account-menu-head account-menu-head-btn"
+                  onClick={() => (close(), setPage('account'))}
+                >
                   {status.user?.avatar ? (
                     <img src={status.user.avatar} alt="" className="avatar-img md" />
                   ) : (
                     <span className="avatar-fallback md">{(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}</span>
                   )}
-                  <div style={{ minWidth: 0 }}>
-                    <div className="account-menu-name">{status.user?.name || 'حساب HEQ Run'}</div>
-                    {status.user?.heq_id && (
-                      <div className="small" style={{ color: '#c4beff' }} dir="ltr">
-                        @{status.user.heq_id}
-                      </div>
-                    )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="account-menu-name">
+                      <span>{status.user?.name || 'حساب HEQ Run'}</span>
+                      <span className="pill">{PLAN_NAMES[usage?.plan || 'free'] || usage?.plan}</span>
+                    </div>
                     <div className="muted small" dir="ltr" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {status.user?.email}
+                      {status.user?.heq_id ? `@${status.user.heq_id}` : status.user?.email}
                     </div>
                   </div>
-                </div>
+                </button>
+
+                {usage && (
+                  <button
+                    type="button"
+                    className="menu-credit-card"
+                    onClick={() => (close(), setPage('plans'))}
+                  >
+                    <div className="menu-credit-row">
+                      <span className="credit-chip">
+                        <CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={18} />
+                        <span>الرصيد اليومي</span>
+                      </span>
+                      <span dir="ltr" className="menu-credit-num">
+                        {left} / {total}
+                      </span>
+                    </div>
+                    <div className="bar thin">
+                      <div style={{ width: `${total ? Math.round((left / total) * 100) : 0}%` }} />
+                    </div>
+                    <div className="muted small" style={{ fontSize: 10.5 }}>
+                      يتجدد بعد {untilRenewal(now)} · الجلسة: {session.credits} رصيد
+                    </div>
+                  </button>
+                )}
+
+                <div className="menu-divider" />
+
+                <button
+                  className="menu-item menu-item-row"
+                  disabled={busy}
+                  onClick={() => {
+                    close();
+                    newChat();
+                    setPage('chat');
+                  }}
+                >
+                  <Icon d={ICONS.plus} size={14} />
+                  <span>محادثة جديدة</span>
+                </button>
+
+                {page === 'chat' && (
+                  <>
+                    <button
+                      className="menu-item menu-item-row"
+                      onClick={() => {
+                        close();
+                        setShowFiles((v) => !v);
+                      }}
+                    >
+                      <Icon d={ICONS.folder} size={14} />
+                      <span>{showFiles ? 'إخفاء لوحة المشروع' : 'إظهار لوحة المشروع'}</span>
+                    </button>
+                    <button
+                      className="menu-item menu-item-row"
+                      onClick={() => {
+                        close();
+                        setShowInspector((v) => !v);
+                      }}
+                    >
+                      <Icon d={ICONS.panel} size={14} />
+                      <span>{showInspector ? 'إخفاء لوحة المعاينة' : 'إظهار لوحة المعاينة'}</span>
+                    </button>
+                  </>
+                )}
+
+                <div className="menu-divider" />
+
                 <button className="menu-item" onClick={() => (close(), setPage('account'))}>
-                  إعدادات الحساب والمهارات
+                  الحساب والإعدادات والمظهر
                 </button>
                 <button className="menu-item" onClick={() => (close(), setPage('plans'))}>
-                  الخطط والأسعار
+                  الخطط والرصيد
                 </button>
                 <button className="menu-item" onClick={() => (close(), void window.heq.switchAccount())}>
                   تبديل الحساب
@@ -1564,17 +1622,6 @@ export function App() {
               </div>
             )}
           </Menu>
-
-          {page === 'chat' && (
-            <button
-              className={`icon-button ${showInspector ? 'on' : ''}`}
-              onClick={() => setShowInspector(!showInspector)}
-              title="لوحة المعاينة والطرفية والمهام"
-              aria-pressed={showInspector}
-            >
-              <Icon d={ICONS.panel} />
-            </button>
-          )}
         </div>
       </header>
 
@@ -1629,6 +1676,7 @@ export function App() {
           server={status.server}
           appVersion={status.appVersion}
           planName={PLAN_NAMES[usage?.plan || 'free'] || usage?.plan || ''}
+          usage={usage}
           tone={tone}
           onToneChange={setTone}
           defaultMode={mode}
@@ -1645,66 +1693,68 @@ export function App() {
           onSkillsChanged={() => window.heq.recipes().then(setRecipes)}
         />
       ) : (
-        <div
-          className="app"
-          style={{
-            gridTemplateColumns: `${showFiles ? '252px ' : ''}minmax(0, 1fr)${showInspector ? ' minmax(360px, 38%)' : ''}`,
-          }}
-        >
+        <div className="app">
           {showFiles && (
-            <aside className="side glass">
-              <div className="panel-head">
-                <div className="panel-title-group">
-                  <Icon d={ICONS.folder} size={15} />
-                  <span className="label">مستكشف المشروع</span>
+            <>
+              <aside className="side glass" style={{ width: filesWidth }}>
+                <div className="panel-head">
+                  <div className="panel-title-group">
+                    <Icon d={ICONS.folder} size={14} />
+                    <span className="label">المشروع</span>
+                  </div>
+                  <button className="icon-button small" onClick={() => setShowFiles(false)} title="إغلاق اللوحة">
+                    <Icon d={ICONS.close} size={13} />
+                  </button>
                 </div>
-                <button className="icon-button small" onClick={() => setShowFiles(false)} title="إغلاق اللوحة">
-                  <Icon d={ICONS.close} size={14} />
+
+                <button
+                  className="btn-ghost project"
+                  onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
+                  title={project?.dir}
+                >
+                  <span className="project-name-text">{project?.name || 'اختر مجلداً…'}</span>
+                  <span className="muted small project-change-lbl">تغيير</span>
                 </button>
-              </div>
 
-              <button
-                className="btn-ghost project"
-                onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
-                title={project?.dir}
-              >
-                <span className="project-name-text">{project?.name || 'اختر مجلداً…'}</span>
-                <span className="muted small">تغيير</span>
-              </button>
+                <div className="file-search-wrap">
+                  <Icon d={ICONS.search} size={13} />
+                  <input
+                    className="file-search"
+                    value={fileQuery}
+                    onChange={(e) => setFileQuery(e.target.value)}
+                    placeholder="تصفية…"
+                  />
+                </div>
 
-              <div className="file-search-wrap">
-                <Icon d={ICONS.search} size={14} />
-                <input
-                  className="file-search"
-                  value={fileQuery}
-                  onChange={(e) => setFileQuery(e.target.value)}
-                  placeholder="تصفية الملفات…"
-                />
-              </div>
-
-              <div className="files">
-                {filteredFiles.map((file) => {
-                  const badge = fileBadge(file.path);
-                  const isSelected = activeFile?.path === file.path;
-                  return (
-                    <button
-                      key={file.path}
-                      className={`file ${isSelected ? 'selected' : ''}`}
-                      onClick={() => openFileInInspector(file.path)}
-                      title={file.path}
-                    >
-                      <span className={`ext-badge ${badge.cls}`}>{badge.label}</span>
-                      <span className="file-path">{file.path}</span>
-                    </button>
-                  );
-                })}
-                {!filteredFiles.length && (
-                  <p className="muted small" style={{ padding: '12px 6px' }}>
-                    {project?.files.length ? 'لا توجد ملفات مطابقة للبحث.' : 'المجلد فارغ حالياً. اطلب من هجين بدء المشروع.'}
-                  </p>
-                )}
-              </div>
-            </aside>
+                <div className="files">
+                  {filteredFiles.map((file) => {
+                    const badge = fileBadge(file.path);
+                    const isSelected = activeFile?.path === file.path;
+                    return (
+                      <button
+                        key={file.path}
+                        className={`file ${isSelected ? 'selected' : ''}`}
+                        onClick={() => openFileInInspector(file.path)}
+                        title={file.path}
+                      >
+                        <span className={`ext-badge ${badge.cls}`}>{badge.label}</span>
+                        <span className="file-path">{file.path}</span>
+                      </button>
+                    );
+                  })}
+                  {!filteredFiles.length && (
+                    <p className="muted small" style={{ padding: '12px 6px' }}>
+                      {project?.files.length ? 'لا توجد ملفات مطابقة.' : 'المجلد فارغ حالياً.'}
+                    </p>
+                  )}
+                </div>
+              </aside>
+              <div
+                className="resize-handle"
+                onMouseDown={(e) => startResize('files', e.clientX)}
+                title="اسحب لتغيير عرض لوحة الملفات"
+              />
+            </>
           )}
 
           <main className="chat">
@@ -2190,16 +2240,22 @@ export function App() {
           </main>
 
           {showInspector && (
-            <section className="inspector glass">
+            <>
+              <div
+                className="resize-handle"
+                onMouseDown={(e) => startResize('inspector', e.clientX)}
+                title="اسحب لتغيير عرض اللوحة"
+              />
+              <section className="inspector glass" style={{ width: inspectorWidth }}>
               <div className="inspector-head">
                 <div className="inspector-tabs" role="tablist">
                   {(
                     [
-                      ['browser', 'المتصفح', ICONS.globe, browserState.open ? 1 : 0],
-                      ['tasks', 'المهام', ICONS.tasks, allTools.length],
-                      ['terminal', 'الطرفية', ICONS.terminal, terminalTools.length + manualTerms.length],
-                      ['code', 'الكود', ICONS.code, activeFile ? 1 : 0],
                       ['preview', 'المعاينة', ICONS.play, site || video ? 1 : 0],
+                      ['browser', 'المتصفح', ICONS.globe, browserState.open ? 1 : 0],
+                      ['terminal', 'الطرفية', ICONS.terminal, terminalTools.length + manualTerms.length],
+                      ['tasks', 'المهام', ICONS.tasks, allTools.length],
+                      ['code', 'الكود', ICONS.code, activeFile ? 1 : 0],
                     ] as const
                   ).map(([id, label, icon, count]) => (
                     <button
@@ -2209,16 +2265,17 @@ export function App() {
                       aria-selected={inspectorTab === id}
                       className={`inspector-tab ${inspectorTab === id ? 'active' : ''}`}
                       onClick={() => setInspectorTab(id)}
+                      title={label}
                     >
                       <Icon d={icon} size={13} />
-                      <span>{label}</span>
+                      <span className="tab-lbl">{label}</span>
                       {count > 0 && (id === 'tasks' || id === 'terminal') && <span className="tab-count">{count}</span>}
                       {id === 'browser' && browserState.open && <span className="browser-live-dot" />}
                     </button>
                   ))}
                 </div>
                 <button className="icon-button small" onClick={() => setShowInspector(false)} title="إغلاق اللوحة">
-                  <Icon d={ICONS.close} size={14} />
+                  <Icon d={ICONS.close} size={13} />
                 </button>
               </div>
 
@@ -2476,10 +2533,14 @@ export function App() {
                         </div>
                       </>
                     ) : video ? (
-                      <>
-                        <video key={video} src={`heq-file://project/${video}`} controls />
+                      <div className="video-stage">
+                        {video.startsWith('data:image/') ? (
+                          <img src={video} alt="معاينة الفيديو" className="video-frame" />
+                        ) : (
+                          <video key={video} src={`heq-file://project/${video}`} controls className="video-frame" />
+                        )}
                         <DesktopShareToHeqLink videoPath={video} user={status.user} />
-                      </>
+                      </div>
                     ) : (
                       <div className="empty-pane">
                         <Icon d={ICONS.play} size={26} />
@@ -2495,6 +2556,7 @@ export function App() {
                 )}
               </div>
             </section>
+            </>
           )}
         </div>
       )}
