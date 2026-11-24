@@ -192,6 +192,54 @@ function checkGitAttributionViolation(command) {
   return false;
 }
 
+// Translate bash-style top-level `&&` and `||` chains into Windows PowerShell 5.1 compatible statements
+// so commands like `py --version || python --version` or `npm test && npm run build` never throw ParserError.
+function normalizeWindowsPowerShellCommand(cmd) {
+  const s = String(cmd || '').trim();
+  if (!/(\&\&|\|\|)/.test(s) || /\r|\n/.test(s)) return s;
+
+  // Split top-level `&&` and `||` outside single/double quotes
+  const tokens = [];
+  let cur = '';
+  let quote = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote && s[i - 1] !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if ((ch === '&' && s[i + 1] === '&') || (ch === '|' && s[i + 1] === '|')) {
+      tokens.push({ type: 'cmd', value: cur.trim() });
+      tokens.push({ type: 'op', value: ch + ch });
+      cur = '';
+      i++;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) tokens.push({ type: 'cmd', value: cur.trim() });
+  if (tokens.length <= 1) return s;
+
+  let out = `$global:LASTEXITCODE = 0; try { ${tokens[0].value} } catch { $global:LASTEXITCODE = 1 }`;
+  for (let i = 1; i < tokens.length; i += 2) {
+    const op = tokens[i]?.value;
+    const nextCmd = tokens[i + 1]?.value;
+    if (!nextCmd) break;
+    if (op === '&&') {
+      out += `; if ($? -and ($null -eq $LASTEXITCODE -or $LASTEXITCODE -eq 0)) { $global:LASTEXITCODE = 0; try { ${nextCmd} } catch { $global:LASTEXITCODE = 1 } }`;
+    } else if (op === '||') {
+      out += `; if (-not $? -or ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0)) { $global:LASTEXITCODE = 0; try { ${nextCmd} } catch { $global:LASTEXITCODE = 1 } }`;
+    }
+  }
+  return out;
+}
+
 function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, { onOutput = () => undefined, signal = null } = {}) {
   return new Promise((resolve, reject) => {
     const rawCmd = String(command || '').trim();
@@ -211,7 +259,8 @@ function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, {
     const timeoutMs = Math.min(Math.max(Number(timeout_seconds) || 90, 5), 300) * 1000;
     const isWin = process.platform === 'win32';
     const shellBin = isWin ? 'powershell.exe' : '/bin/sh';
-    const shellArgs = isWin ? ['-NoProfile', '-NonInteractive', '-Command', rawCmd] : ['-c', rawCmd];
+    const execCmd = isWin ? normalizeWindowsPowerShellCommand(rawCmd) : rawCmd;
+    const shellArgs = isWin ? ['-NoProfile', '-NonInteractive', '-Command', execCmd] : ['-c', execCmd];
 
     const started = Date.now();
     const child = spawn(shellBin, shellArgs, {

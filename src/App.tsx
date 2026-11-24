@@ -375,6 +375,7 @@ const ICONS = {
   moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
   mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8',
   volume: 'M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14',
+  copy: 'M9 9h10v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   menu: 'M4 7h16M4 12h16M4 17h16',
 };
 
@@ -546,7 +547,13 @@ function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
     <div className={`tool-flow ${step.state}`}>
       <button type="button" className="tool-flow-head" onClick={() => setOpen(!open)}>
         <span className={`tool-glyph ${step.state}`}>
-          {step.state === 'running' ? <span className="spinner-ring" /> : <Icon d={toolIconPath(step.name)} size={14} />}
+          {step.state === 'running' ? (
+            <span className="spinner-ring" />
+          ) : step.state === 'failed' ? (
+            <Icon d={ICONS.close} size={13} />
+          ) : (
+            <Icon d={toolIconPath(step.name)} size={14} />
+          )}
         </span>
         <span className="tool-flow-title">{title}</span>
         {target && <code className="tool-flow-target">{target}</code>}
@@ -557,10 +564,15 @@ function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
               <span className="diff-pill-del">-{step.diff.removed}</span>
             </span>
           )}
-          {isTerminal && step.state !== 'running' && typeof step.exitCode === 'number' && (
-            <span className={`exit-text ${step.exitCode === 0 ? 'ok' : 'bad'}`} dir="ltr">
-              {step.exitCode === 0 ? '✓' : `✕ ${step.exitCode}`}
+          {isTerminal && step.state !== 'running' && (
+            <span className={`exec-status-pill ${step.state === 'failed' || (typeof step.exitCode === 'number' && step.exitCode !== 0) ? 'bad' : 'ok'}`}>
+              {step.state === 'failed' || (typeof step.exitCode === 'number' && step.exitCode !== 0)
+                ? `✕ فشل${typeof step.exitCode === 'number' ? ` (${step.exitCode})` : ''}`
+                : '✓ نجح'}
             </span>
+          )}
+          {!isTerminal && step.state === 'failed' && (
+            <span className="exec-status-pill bad">✕ فشل</span>
           )}
           {typeof step.durationMs === 'number' && step.durationMs > 0 && (
             <span className="muted small" dir="ltr">
@@ -976,8 +988,14 @@ export function App() {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
+  const [ttsLoadingIdx, setTtsLoadingIdx] = useState<number | null>(null);
+  const [copiedMsgIdx, setCopiedMsgIdx] = useState<number | null>(null);
+  const [voicePulse, setVoicePulse] = useState(0);
+  const [floaterPos, setFloaterPos] = useState<{ x: number; y: number }>({ x: 36, y: 88 });
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsRunIdRef = useRef(0);
+  const ttsCacheRef = useRef<Map<string, string>>(new Map());
   const [fileQuery, setFileQuery] = useState('');
   const [activeFile, setActiveFile] = useState<{ path: string; content: string; error?: string } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -1124,13 +1142,21 @@ export function App() {
       }
       if (event.type === 'tool_done') {
         setWorking(false);
+        const cmdFailed =
+          event.result?.ok === false ||
+          (typeof event.result?.exitCode === 'number' && event.result.exitCode !== 0);
         patch(event.id, (step) => ({
-          state: 'done',
+          state: cmdFailed ? 'failed' : 'done',
           progress: undefined,
           output: event.result?.output ?? step.output,
           exitCode: typeof event.result?.exitCode === 'number' ? event.result.exitCode : step.exitCode,
           durationMs: typeof event.result?.durationMs === 'number' ? event.result.durationMs : step.startedAt ? Date.now() - step.startedAt : undefined,
           diff: event.result?.diff || step.diff,
+          error: cmdFailed
+            ? event.result?.timedOut
+              ? 'انتهت مهلة تنفيذ الأمر في الطرفية.'
+              : `فشل تنفيذ الأمر (رمز الخروج ${event.result?.exitCode ?? 1})`
+            : step.error,
           detail: JSON.stringify(event.result, null, 2).slice(0, 2200),
         }));
         if (event.result?.video) {
@@ -1473,18 +1499,53 @@ export function App() {
     }
   };
 
-  const speakMessage = async (idx: number, text: string) => {
+  const stopSpeaking = () => {
+    ttsRunIdRef.current++;
     if (audioRef.current) {
-      audioRef.current.pause();
+      try {
+        audioRef.current.pause();
+      } catch {}
       audioRef.current = null;
     }
     try {
       window.speechSynthesis?.cancel();
     } catch {}
-    if (speakingIdx === idx) {
-      setSpeakingIdx(null);
+    setSpeakingIdx(null);
+    setTtsLoadingIdx(null);
+    setVoicePulse(0);
+  };
+
+  // Split long replies into short sentence chunks so Sentence 1 synthesizes in ~1s and plays immediately while Sentence 2+ prefetch in the background!
+  const splitSpeechChunks = (raw: string): string[] => {
+    const sentences = raw
+      .split(/(?<=[.!?؟۔\n])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!sentences.length) return [raw];
+    const chunks: string[] = [];
+    let cur = '';
+    for (const s of sentences) {
+      const maxLen = chunks.length === 0 ? 130 : 260;
+      if (!cur) {
+        cur = s;
+      } else if ((cur + ' ' + s).length <= maxLen) {
+        cur = `${cur} ${s}`;
+      } else {
+        chunks.push(cur);
+        cur = s;
+      }
+    }
+    if (cur) chunks.push(cur);
+    return chunks.slice(0, 6);
+  };
+
+  const speakMessage = async (idx: number, text: string) => {
+    if (speakingIdx === idx || ttsLoadingIdx === idx) {
+      stopSpeaking();
       return;
     }
+    stopSpeaking();
+
     const cleanText = text
       .replace(/```[\s\S]*?```/g, ' ')
       .replace(/[`*_#>-]+/g, ' ')
@@ -1493,50 +1554,120 @@ export function App() {
       .slice(0, 1200);
     if (!cleanText) return;
 
+    const runId = ++ttsRunIdRef.current;
+
     const fallbackLocalSpeech = () => {
       try {
-        if (!('speechSynthesis' in window)) {
-          setSpeakingIdx(null);
+        if (!('speechSynthesis' in window) || ttsRunIdRef.current !== runId) {
+          stopSpeaking();
           return;
         }
+        setTtsLoadingIdx(null);
+        setSpeakingIdx(idx);
         const utter = new SpeechSynthesisUtterance(cleanText);
         utter.lang = /[\u0600-\u06FF]/.test(cleanText) ? 'ar-SA' : 'en-US';
-        utter.onend = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
-        utter.onerror = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+        const pulseTimer = setInterval(() => {
+          if (ttsRunIdRef.current !== runId) {
+            clearInterval(pulseTimer);
+            return;
+          }
+          setVoicePulse(0.25 + Math.random() * 0.65);
+        }, 90);
+        utter.onend = () => {
+          clearInterval(pulseTimer);
+          if (ttsRunIdRef.current === runId) stopSpeaking();
+        };
+        utter.onerror = () => {
+          clearInterval(pulseTimer);
+          if (ttsRunIdRef.current === runId) stopSpeaking();
+        };
         window.speechSynthesis.speak(utter);
       } catch {
-        setSpeakingIdx(null);
+        stopSpeaking();
       }
     };
 
-    setSpeakingIdx(idx);
-    if (window.heq.tts) {
-      const res = await window.heq.tts({ text: cleanText });
-      if (res?.ok && res.audioBase64) {
-        try {
-          const bin = atob(res.audioBase64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const url = URL.createObjectURL(new Blob([bytes], { type: res.mimeType || 'audio/wav' }));
-          const audio = new Audio(url);
-          audioRef.current = audio;
-          audio.onended = () => {
-            URL.revokeObjectURL(url);
-            setSpeakingIdx((cur) => (cur === idx ? null : cur));
-          };
-          audio.onerror = () => {
-            URL.revokeObjectURL(url);
-            fallbackLocalSpeech();
-          };
-          await audio.play();
-          return;
-        } catch {
-          fallbackLocalSpeech();
-          return;
-        }
-      }
+    if (!window.heq.tts) {
+      fallbackLocalSpeech();
+      return;
     }
-    fallbackLocalSpeech();
+
+    setTtsLoadingIdx(idx);
+    setSpeakingIdx(idx);
+
+    const chunks = splitSpeechChunks(cleanText);
+    const fetchChunkAudio = async (chunkText: string): Promise<string | null> => {
+      const cached = ttsCacheRef.current.get(chunkText);
+      if (cached) return cached;
+      const res = await window.heq.tts!({ text: chunkText }).catch(() => null);
+      if (!res?.ok || !res.audioBase64) return null;
+      const dataUri = `data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`;
+      ttsCacheRef.current.set(chunkText, dataUri);
+      return dataUri;
+    };
+
+    // Start fetching Sentence 1 immediately, and kick off Sentence 2+ prefetch in parallel
+    const promises = chunks.map((c) => fetchChunkAudio(c));
+
+    for (let cIdx = 0; cIdx < promises.length; cIdx++) {
+      const dataUri = await promises[cIdx];
+      if (ttsRunIdRef.current !== runId) return;
+      if (!dataUri) {
+        if (cIdx === 0) fallbackLocalSpeech();
+        else stopSpeaking();
+        return;
+      }
+
+      setTtsLoadingIdx(null);
+      setSpeakingIdx(idx);
+
+      await new Promise<void>((resolve) => {
+        const audio = new Audio(dataUri);
+        audioRef.current = audio;
+
+        // Real-time audio amplitude analyser for the floating pulsing Hajeen Orb
+        let rafId = 0;
+        let audioCtx: AudioContext | null = null;
+        try {
+          const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+          if (Ctx) {
+            audioCtx = new Ctx();
+            const src = audioCtx.createMediaElementSource(audio);
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 128;
+            src.connect(analyser);
+            analyser.connect(audioCtx.destination);
+            const freqData = new Uint8Array(analyser.frequencyBinCount);
+            const tick = () => {
+              if (ttsRunIdRef.current !== runId || audio.paused || audio.ended) return;
+              analyser.getByteFrequencyData(freqData);
+              let sum = 0;
+              for (let i = 0; i < 24; i++) sum += freqData[i];
+              const level = Math.min(1, sum / (24 * 170));
+              setVoicePulse(level);
+              rafId = requestAnimationFrame(tick);
+            };
+            rafId = requestAnimationFrame(tick);
+          }
+        } catch {}
+
+        const cleanupChunk = () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          if (audioCtx) void audioCtx.close().catch(() => {});
+          resolve();
+        };
+
+        audio.onended = cleanupChunk;
+        audio.onerror = cleanupChunk;
+        void audio.play().catch(cleanupChunk);
+      });
+
+      if (ttsRunIdRef.current !== runId) return;
+    }
+
+    if (ttsRunIdRef.current === runId) {
+      stopSpeaking();
+    }
   };
 
   const formatBytes = (bytes?: number) => {
@@ -1949,25 +2080,6 @@ export function App() {
                   />
                 ) : (
                   <div key={index} className={`msg ${step.kind}`}>
-                    {step.kind === 'text' && (
-                      <div className="msg-agent-head">
-                        <span className="agent-name-tag">هجين</span>
-                        {step.routed?.tier && (
-                          <span className="routed-pill">
-                            {step.routed.tier === 'pro' ? 'عميق' : step.routed.tier === 'hybrid' ? 'هجين متقدم' : 'سريع'}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          className={`tts-mini-btn ${speakingIdx === index ? 'active' : ''}`}
-                          onClick={() => void speakMessage(index, step.text)}
-                          title={speakingIdx === index ? 'إيقاف الصوت' : 'استماع للرد صوتياً'}
-                        >
-                          <Icon d={ICONS.volume} size={12} />
-                          <span>{speakingIdx === index ? 'إيقاف' : 'استماع'}</span>
-                        </button>
-                      </div>
-                    )}
                     {step.kind === 'user' && step.attachments && step.attachments.length > 0 && (
                       <div className="msg-attachments">
                         {step.attachments.map((att) =>
@@ -2005,6 +2117,36 @@ export function App() {
                       </div>
                     )}
                     {step.kind === 'user' ? step.text : <Rich text={step.text} onRunCommand={runInTerminal} />}
+                    {step.kind === 'text' && (
+                      <div className="msg-foot-actions">
+                        <button
+                          type="button"
+                          className={`msg-icon-btn ${speakingIdx === index ? 'active' : ''}`}
+                          onClick={() => void speakMessage(index, step.text)}
+                          title={speakingIdx === index ? 'إيقاف الصوت' : 'استماع للرد'}
+                          aria-label={speakingIdx === index ? 'إيقاف الصوت' : 'استماع للرد'}
+                        >
+                          {ttsLoadingIdx === index ? (
+                            <span className="spinner-ring" />
+                          ) : (
+                            <Icon d={speakingIdx === index ? ICONS.stop : ICONS.volume} size={13} />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className={`msg-icon-btn ${copiedMsgIdx === index ? 'active' : ''}`}
+                          onClick={() => {
+                            navigator.clipboard?.writeText(step.text);
+                            setCopiedMsgIdx(index);
+                            setTimeout(() => setCopiedMsgIdx((cur) => (cur === index ? null : cur)), 1600);
+                          }}
+                          title="نسخ الرد"
+                          aria-label="نسخ الرد"
+                        >
+                          <Icon d={copiedMsgIdx === index ? ICONS.check : ICONS.copy} size={13} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )
               )}
@@ -2732,6 +2874,50 @@ export function App() {
             </section>
             </>
           )}
+        </div>
+      )}
+
+      {speakingIdx !== null && (
+        <div
+          className="hajeen-voice-floater"
+          style={{
+            left: floaterPos.x,
+            top: floaterPos.y,
+            ['--voice-pulse' as any]: voicePulse.toFixed(3),
+          }}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest('.floater-stop-btn')) return;
+            const startX = e.clientX - floaterPos.x;
+            const startY = e.clientY - floaterPos.y;
+            const onMove = (ev: PointerEvent) => {
+              setFloaterPos({
+                x: Math.max(12, Math.min(window.innerWidth - 110, ev.clientX - startX)),
+                y: Math.max(12, Math.min(window.innerHeight - 110, ev.clientY - startY)),
+              });
+            };
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+          }}
+          title="اسحب لتحريك هجين في أي مكان على الشاشة"
+        >
+          <div className="floater-wave-ring ring-outer" />
+          <div className="floater-wave-ring ring-inner" />
+          <div className="floater-orb-wrap">
+            <CoreOrb mode={ttsLoadingIdx !== null ? 'thinking' : 'generating'} size={74} />
+          </div>
+          <button
+            type="button"
+            className="floater-stop-btn"
+            onClick={stopSpeaking}
+            title="إيقاف الصوت"
+            aria-label="إيقاف الصوت"
+          >
+            <Icon d={ICONS.stop} size={11} />
+          </button>
         </div>
       )}
     </div>

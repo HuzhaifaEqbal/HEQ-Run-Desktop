@@ -9,6 +9,7 @@ const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
 const { inside, listFiles, runTool } = require('./tools.cjs');
 const { extractVideoFrames } = require('./media.cjs');
+const { ensureLocalHeqSttModel, transcribeWithLocalHeqStt } = require('./localStt.cjs');
 const { runAgent } = require('./agent.cjs');
 const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow } = require('./browser.cjs');
 const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
@@ -140,6 +141,8 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadToken();
+  // Warm up local HothaifaEqbal/heq-ai-stt-lite GGML model in the background if FFmpeg-whisper is present
+  setTimeout(() => void ensureLocalHeqSttModel(app), 3000);
   electronSession.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     if (permission === 'media' || permission === 'audioCapture' || permission === 'clipboard-read') {
       return callback(true);
@@ -400,6 +403,12 @@ app.whenReady().then(() => {
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:stt', async (event, { audioBase64, mimeType }) => {
     try {
+      // 1. Try 100% local PC transcription with HothaifaEqbal/heq-ai-stt-lite first
+      const localRes = await transcribeWithLocalHeqStt(app, audioBase64, mimeType);
+      if (localRes?.ok && localRes.text) {
+        return localRes;
+      }
+      // 2. Fallback to server's dedicated Voice API key
       const response = await api('/api/agent/stt', { method: 'POST', body: JSON.stringify({ audioBase64, mimeType }) });
       const data = await response.json().catch(() => ({}));
       return response.ok && data?.text ? { ok: true, text: data.text } : { ok: false, error: data?.error || 'تعذر تحويل الصوت إلى نص' };

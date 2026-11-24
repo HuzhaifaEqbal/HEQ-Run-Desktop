@@ -872,15 +872,84 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
 .history-title { font-size: 14px; font-weight: 500; color: var(--fg-strong); display: flex; align-items: center; gap: 8px; }
 .history-path { font-family: 'JetBrains Mono', monospace; direction: ltr; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Voice Input (STT) & Speak Reply (TTS) subtle monochrome buttons */
+/* Voice Input (STT), Bottom Icon-Only Message Actions & Floating Draggable Speaking Hajeen Orb */
 .composer-tool-btn.recording {
   background: var(--bad);
   border-color: var(--bad);
   color: #ffffff;
   animation: orb-breathe 0.9s infinite alternate;
 }
-.tts-mini-btn {
-  display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px;
-  border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 10.5px; transition: 0.14s;
+
+.msg-foot-actions {
+  display: flex; align-items: center; gap: 4px;
+  margin-top: 6px; opacity: 0.72; transition: opacity 0.16s;
 }
-.tts-mini-btn:hover, .tts-mini-btn.active { color: var(--fg-strong); border-color: var(--line-bright); background: var(--accent-soft); }
+.msg.text:hover .msg-foot-actions { opacity: 1; }
+.msg-icon-btn {
+  display: inline-grid; place-items: center;
+  width: 26px; height: 26px; border-radius: 7px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--muted); padding: 0; transition: 0.14s;
+}
+.msg-icon-btn:hover, .msg-icon-btn.active {
+  color: var(--fg-strong);
+  background: var(--glass-hover);
+  border-color: var(--line-bright);
+}
+
+.exec-status-pill {
+  font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
+}
+.exec-status-pill.ok {
+  color: var(--ok); background: var(--ok-soft); border: 1px solid var(--ok-border);
+}
+.exec-status-pill.bad {
+  color: var(--bad); background: var(--bad-soft); border: 1px solid var(--bad-border);
+}
+.tool-flow.failed .tool-flow-title { color: var(--bad); }
+
+/* Floating Draggable Speaking Hajeen Orb */
+.hajeen-voice-floater {
+  position: fixed; z-index: 120;
+  width: 92px; height: 92px;
+  display: grid; place-items: center;
+  cursor: grab; user-select: none; touch-action: none;
+}
+.hajeen-voice-floater:active { cursor: grabbing; }
+.floater-orb-wrap {
+  position: relative; z-index: 2;
+  transform: scale(calc(1 + var(--voice-pulse, 0.2) * 0.18));
+  transition: transform 0.08s ease-out;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.55));
+}
+.floater-wave-ring {
+  position: absolute; inset: 8px; border-radius: 50%;
+  border: 1.5px solid var(--line-bright);
+  pointer-events: none;
+}
+.floater-wave-ring.ring-inner {
+  transform: scale(calc(1.04 + var(--voice-pulse, 0.2) * 0.36));
+  opacity: calc(0.35 + var(--voice-pulse, 0.2) * 0.55);
+  transition: transform 0.08s ease-out, opacity 0.08s ease-out;
+}
+.floater-wave-ring.ring-outer {
+  inset: 2px;
+  animation: floater-pulse-ring 1.35s ease-out infinite;
+}
+@keyframes floater-pulse-ring {
+  0% { transform: scale(0.95); opacity: 0.65; }
+  100% { transform: scale(1.42); opacity: 0; }
+}
+.floater-stop-btn {
+  position: absolute; top: 0; right: 0; z-index: 4;
+  width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; padding: 0;
+  background: var(--popover-bg); color: var(--fg-strong);
+  border: 1px solid var(--line-bright); box-shadow: var(--shadow);
+  opacity: 0.85; transition: transform 0.14s, opacity 0.14s, background 0.14s;
+}
+.floater-stop-btn:hover {
+  opacity: 1; transform: scale(1.08);
+  background: var(--bad); color: #ffffff; border-color: var(--bad);
+}
