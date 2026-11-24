@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
 import { Rich } from './Rich';
-import { Account } from './Account';
+import { Account, type TonePreference } from './Account';
 import { History } from './History';
 import { CreditSymbol, PlanBadge } from './CreditSymbol';
 import type { PlanTier } from './brand/creditEngine';
@@ -55,9 +55,32 @@ type PendingPublishDraft = {
   video_path?: string | null;
   source_url?: string | null;
 };
+type PendingCommandRequest = {
+  id: string;
+  command: string;
+  cwd?: string;
+  risk: 'safe' | 'standard' | 'dangerous';
+};
+type AttachmentItem = {
+  id: string;
+  kind: 'image' | 'file';
+  name: string;
+  size?: number;
+  mimeType?: string;
+  dataBase64?: string;
+  previewUrl?: string;
+  textContent?: string;
+  projectPath?: string;
+};
 type FileItem = { path: string; bytes: number };
 type Project = { dir: string; name: string; files: FileItem[] };
-type ModelId = 'lite' | 'ultra';
+type ModelId = 'auto' | 'pro' | 'hybrid' | 'lite';
+type AgentMode = 'plan' | 'ask' | 'auto';
+type InspectorTab = 'browser' | 'tasks' | 'terminal' | 'code' | 'preview';
+type BrowserState = { open: boolean; url: string; title: string; loading: boolean; consoleCount: number; screenshot?: string };
+type RoutedInfo = { tier?: string; reason?: string; provider?: string };
+type DiffInfo = { added: number; removed: number; lineStart?: number; preview?: string };
+
 type PlanRow = {
   id: string;
   dailyCredits: number;
@@ -70,8 +93,15 @@ type PlanRow = {
   agentPostMetrics?: boolean;
   agentSchedule?: 'none' | 'manual' | 'auto';
 };
+type ModelOption = {
+  id: ModelId;
+  name: string;
+  badge?: string;
+  description?: string;
+  available: boolean;
+};
 type Models = {
-  models: { id: ModelId; name: string; available: boolean }[];
+  models: ModelOption[];
   limits: { context: number; session: number };
   plans: PlanRow[];
   plan: string;
@@ -88,7 +118,7 @@ type Models = {
 };
 type Recipe = { name: string; title: string; description: string; own: boolean };
 type Page = 'chat' | 'history' | 'plans' | 'account';
-const PAGE_TITLES: Record<Page, string> = { chat: '', history: 'المحادثات والمشاريع', plans: 'الخطط والرصيد', account: 'الحساب والمهارات' };
+const PAGE_TITLES: Record<Page, string> = { chat: '', history: 'المحادثات والمشاريع', plans: 'الخطط والرصيد', account: 'إعدادات الحساب والوكيل' };
 type Meter = { used: number; limit: number };
 type ToolStepData = {
   kind: 'tool';
@@ -98,10 +128,17 @@ type ToolStepData = {
   state: 'running' | 'done' | 'failed';
   stages: string[];
   progress?: number;
+  output?: string;
+  exitCode?: number;
+  durationMs?: number;
+  diff?: DiffInfo;
   error?: string;
   detail?: string;
+  startedAt?: number;
 };
-type Step = { kind: 'user' | 'text' | 'notice' | 'stop'; text: string } | ToolStepData;
+type Step =
+  | { kind: 'user' | 'text' | 'notice' | 'stop'; text: string; routed?: RoutedInfo | null; attachments?: AttachmentItem[] }
+  | ToolStepData;
 
 declare global {
   interface Window {
@@ -119,6 +156,8 @@ declare global {
       openChat: (id: string) => Promise<{ id: string; steps: any[] } | null>;
       deleteChat: (id: string) => Promise<{ id: string; title: string; updated: number; count: number }[]>;
       reveal: (relative: string) => Promise<void>;
+      readFile: (relative: string) => Promise<{ ok: boolean; path?: string; content?: string; error?: string }>;
+      pickAttachments?: () => Promise<AttachmentItem[]>;
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
       credits: () => Promise<any>;
@@ -129,8 +168,13 @@ declare global {
       ) => Promise<ShareResult>;
       agentPosts: () => Promise<any>;
       confirmPublish: (id: string, decision: { action: 'publish' | 'cancel'; content?: string; publish_at?: string | null }) => Promise<any>;
+      confirmCommand: (id: string, decision: { action: 'allow' | 'deny' }) => Promise<any>;
+      abort: () => Promise<any>;
+      browserOpen?: (url: string) => Promise<{ ok: boolean; url?: string; title?: string; error?: string }>;
+      browserShow?: () => Promise<{ open: boolean }>;
+      browserClose?: () => Promise<{ open: boolean }>;
       openExternal: (url: string) => Promise<unknown>;
-      send: (text: string, model: ModelId, choice?: { mode: 'ask' | 'auto'; recipe?: string }) => Promise<void>;
+      send: (text: string, model: ModelId, choice?: { mode: AgentMode; tone?: TonePreference; recipe?: string; attachments?: AttachmentItem[] }) => Promise<void>;
       recipes: () => Promise<Recipe[]>;
       readRecipe: (name: string) => Promise<(Recipe & { body: string }) | null>;
       saveRecipe: (recipe: { name: string; title: string; description: string; body: string }, previousName?: string) => Promise<{ name: string; error?: string }>;
@@ -140,28 +184,80 @@ declare global {
       onAuth: (listener: (status: Status) => void) => void;
       onAuthEvent: (listener: (event: { type: 'started' | 'cancelled' | 'expired'; code?: string }) => void) => void;
       onAgent: (listener: (event: any) => void) => void;
+      onBrowser?: (listener: (state: BrowserState) => void) => void;
     };
   }
 }
 
 const TOOL_NAMES: Record<string, string> = {
-  list_project_files: 'شاف ملفات المشروع',
-  read_file: 'قرأ ملف',
-  write_file: 'كتب ملف',
-  write_script: 'كتب النص',
-  plan_video: 'خطط الفيديو',
-  render_video: 'رندر الفيديو على جهازك',
+  list_project_files: 'استكشاف ملفات المشروع',
+  find_files: 'البحث عن الملفات',
+  grep_search: 'البحث في الكود',
+  read_file: 'قراءة ملف',
+  write_file: 'إنشاء / كتابة ملف',
+  edit_file: 'تعديل ملف',
+  delete_file: 'حذف ملف',
+  move_file: 'نقل / إعادة تسمية ملف',
+  run_command: 'تنفيذ أمر في الطرفية',
+  web_search: 'بحث في الويب',
+  fetch_url: 'قراءة صفحة ويب',
+  browser_open: 'فتح المتصفح',
+  browser_snapshot: 'قراءة المتصفح',
+  browser_click: 'النقر داخل المتصفح',
+  browser_type: 'الكتابة في المتصفح',
+  browser_scroll: 'تصفّح الصفحة',
+  browser_console: 'فحص أخطاء المتصفح',
+  preview_site: 'معاينة موقع الويب',
+  write_script: 'كتابة النص الصوتي',
+  plan_video: 'تخطيط مشاهد الفيديو',
+  compose_video: 'تنسيق الفيديو والصوت',
+  check_video: 'فحص جودة الإطارات',
+  render_video: 'تصدير الفيديو محلياً',
+  import_files: 'استيراد ملفات خارجية',
+  measure_audio: 'تحليل الصوت والتوقيت',
+  read_skill: 'تحميل مهارة',
+  save_skill: 'حفظ مهارة جديدة',
   publish_to_heq_link: 'تجهيز منشور لـ HEQ Link',
 };
-const MODEL_INFO: Record<ModelId, string> = {
-  lite: 'سريع وخفيف، منيح لأغلب الفيديوهات',
-  ultra: 'أقوى بالتخطيط والتعديلات الكبيرة، وبيصرف رصيد أكتر',
+
+const LIVE_TOOL_VERBS: Record<string, string> = {
+  list_project_files: 'يستكشف ملفات المشروع…',
+  find_files: 'يبحث عن الملفات…',
+  grep_search: 'يبحث داخل الكود…',
+  read_file: 'يقرأ الملف…',
+  write_file: 'يكتب الكود…',
+  edit_file: 'يعدّل الملف…',
+  delete_file: 'يحذف الملف…',
+  move_file: 'ينقل الملف…',
+  run_command: 'ينفّذ أمراً في الطرفية…',
+  web_search: 'يبحث في الويب…',
+  fetch_url: 'يقرأ الصفحة…',
+  browser_open: 'يفتح المتصفح…',
+  browser_snapshot: 'يقرأ المتصفح ويفحص الصفحة…',
+  browser_click: 'ينقر داخل المتصفح…',
+  browser_type: 'يكتب في المتصفح…',
+  browser_scroll: 'يتصفّح الصفحة…',
+  browser_console: 'يفحص أخطاء المتصفح…',
+  preview_site: 'يجهّز المعاينة الحية…',
+  write_script: 'يكتب النص الصوتي…',
+  plan_video: 'يخطّط مشاهد الفيديو…',
+  compose_video: 'ينسّق الفيديو والصوت…',
+  check_video: 'يفحص الإطارات…',
+  render_video: 'يصدّر الفيديو على جهازك…',
+  publish_to_heq_link: 'يجهّز المنشور للمراجعة…',
 };
+
+const DEFAULT_MODELS: ModelOption[] = [
+  { id: 'auto', name: 'HEQ Auto', badge: 'تلقائي ذكي', description: 'يوازن تلقائياً بين السرعة والعمق حسب طبيعة المهمة وحجم المشروع', available: true },
+  { id: 'pro', name: 'HEQ Pro', badge: 'عميق', description: 'تحليل أعمق للبرمجة المعقدة، أوامر الطرفية، والتخطيط المعماري الدقيق', available: true },
+  { id: 'hybrid', name: 'HEQ Hybrid', badge: 'هجين متقدم', description: 'قدرة هجينة مضاعفة للمشاريع الثقيلة والمراجعة العميقة وإصلاح الأخطاء الصعبة', available: true },
+  { id: 'lite', name: 'HEQ Lite', badge: 'سريع', description: 'استجابة فورية واقتصادية للتعديلات الخفيفة والأسئلة السريعة', available: true },
+];
+
 const PLAN_NAMES: Record<string, string> = { free: 'مجانية', pro: 'HEQ Pro', studio: 'HEQ Pro+', owner: 'المالك' };
 
 const tokens = (n: number) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`);
 
-// Daily credits start again at midnight UTC, the same day boundary the server counts by.
 function untilRenewal(now: number) {
   const next = new Date(now);
   next.setUTCHours(24, 0, 0, 0);
@@ -169,7 +265,6 @@ function untilRenewal(now: number) {
   return `${Math.floor(minutes / 60)} س ${minutes % 60} د`;
 }
 
-// Which panels are open is a small per-computer preference; the app works the same without it.
 function remembered(key: string, fallback: boolean) {
   try {
     const value = localStorage.getItem(key);
@@ -181,17 +276,40 @@ function remembered(key: string, fallback: boolean) {
 function remember(key: string, value: boolean) {
   try {
     localStorage.setItem(key, value ? '1' : '0');
+  } catch {}
+}
+function rememberedStr<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
+  try {
+    const val = localStorage.getItem(key) as T | null;
+    return val && allowed.includes(val) ? val : fallback;
   } catch {
-    // not saved; the panel still opens and closes
+    return fallback;
   }
 }
+function rememberStr(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
 
-// Hajeen's line writes itself out letter by letter, as on the site.
+function fileBadge(filePath: string): { label: string; cls: string } {
+  const ext = filePath.split('.').pop()?.toLowerCase() || '';
+  if (ext === 'ts' || ext === 'tsx') return { label: 'TS', cls: 'ext-ts' };
+  if (ext === 'js' || ext === 'cjs' || ext === 'mjs' || ext === 'jsx') return { label: 'JS', cls: 'ext-js' };
+  if (ext === 'css' || ext === 'scss') return { label: 'CSS', cls: 'ext-css' };
+  if (ext === 'html' || ext === 'htm') return { label: 'HTML', cls: 'ext-html' };
+  if (ext === 'json') return { label: 'JSON', cls: 'ext-json' };
+  if (ext === 'md') return { label: 'MD', cls: 'ext-md' };
+  if (ext === 'mp4' || ext === 'webm' || ext === 'mov') return { label: 'MP4', cls: 'ext-vid' };
+  if (ext === 'py') return { label: 'PY', cls: 'ext-py' };
+  return { label: ext.slice(0, 4).toUpperCase() || 'FILE', cls: 'ext-other' };
+}
+
 function Speech({ text }: { text: string }) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     setCount(0);
-    const timer = setInterval(() => setCount((current) => (current >= text.length ? (clearInterval(timer), current) : current + 1)), 24);
+    const timer = setInterval(() => setCount((current) => (current >= text.length ? (clearInterval(timer), current) : current + 1)), 20);
     return () => clearInterval(timer);
   }, [text]);
   return (
@@ -204,25 +322,59 @@ function Speech({ text }: { text: string }) {
   );
 }
 
-const Mark = ({ size = 26 }: { size?: number }) => <img src="./logo-mark.png" width={size} height={size} alt="" style={{ transform: 'scale(1.35)' }} />;
+const Mark = ({ size = 26 }: { size?: number }) => <img src="./logo-mark.png" width={size} height={size} alt="" style={{ transform: 'scale(1.32)' }} />;
 
-const Icon = ({ d }: { d: string }) => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+const Icon = ({ d, size = 17 }: { d: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d={d} />
   </svg>
 );
+
 const ICONS = {
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  panel: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM15 3v18',
+  terminal: 'M4 17l6-6-6-6M12 19h8',
+  code: 'M16 18l6-6-6-6M8 6l-6 6 6 6',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35',
+  file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6',
+  edit: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
   play: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM10 9l5 3-5 3z',
+  spark: 'M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9z',
+  check: 'M5 12l5 5L19 7',
   close: 'M6 6l12 12M18 6L6 18',
   chevron: 'M6 9l6 6 6-6',
   plus: 'M12 5v14M5 12h14',
-  // An arrow pointing the way Arabic is written: from the box toward the conversation.
   send: 'M12 19V5M5 12l7-7 7 7',
+  stop: 'M6 6h12v12H6z',
+  tasks: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+  attach: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',
+  image: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM20 15l-5-5L5 20',
 };
 
-// A menu that hangs under its button and closes when you click anywhere else.
-function Menu({ label, className = '', children }: { label: ReactNode; className?: string; children: (close: () => void) => ReactNode }) {
+function toolIconPath(name: string): string {
+  if (name === 'run_command') return ICONS.terminal;
+  if (name === 'grep_search' || name === 'find_files') return ICONS.search;
+  if (name === 'edit_file' || name === 'write_file' || name === 'delete_file' || name === 'move_file') return ICONS.edit;
+  if (name === 'read_file' || name === 'list_project_files') return ICONS.file;
+  if (name.startsWith('browser_') || name === 'web_search' || name === 'fetch_url' || name === 'preview_site') return ICONS.globe;
+  if (name.includes('video') || name === 'write_script') return ICONS.play;
+  return ICONS.spark;
+}
+
+function Menu({
+  label,
+  className = '',
+  up = false,
+  alignStart = false,
+  children,
+}: {
+  label: ReactNode;
+  className?: string;
+  up?: boolean;
+  alignStart?: boolean;
+  children: (close: () => void) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -233,18 +385,21 @@ function Menu({ label, className = '', children }: { label: ReactNode; className
   }, [open]);
   return (
     <div className="menu" ref={box}>
-      <button className={`btn-ghost menu-button ${className}`} onClick={() => setOpen(!open)} aria-expanded={open}>
+      <button type="button" className={`btn-ghost menu-button ${className}`} onClick={() => setOpen(!open)} aria-expanded={open}>
         {label}
-        <Icon d={ICONS.chevron} />
+        <Icon d={ICONS.chevron} size={14} />
       </button>
-      {open && <div className="menu-list glass-strong">{children(() => setOpen(false))}</div>}
+      {open && (
+        <div className={`menu-list glass-strong ${up ? 'menu-up' : ''} ${alignStart ? 'menu-start' : ''}`}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
     </div>
   );
 }
 
 function Bar({ label, value, limit, hint, left = false }: { label: string; value: number; limit: number; hint?: string; left?: boolean }) {
   const share = limit ? Math.min(1, value / limit) : 0;
-  // `left` meters warn when little remains; spending meters warn when nearly full.
   const warn = left ? share < 0.15 : share > 0.85;
   return (
     <div className="meter">
@@ -265,10 +420,7 @@ function SignIn({ initialCode = '', authNotice = '' }: { initialCode?: string; a
   const [code, setCode] = useState(initialCode);
   const [error, setError] = useState(authNotice);
 
-  useEffect(() => {
-    setCode(initialCode);
-  }, [initialCode]);
-
+  useEffect(() => setCode(initialCode), [initialCode]);
   useEffect(() => {
     if (authNotice) {
       setCode('');
@@ -285,14 +437,14 @@ function SignIn({ initialCode = '', authNotice = '' }: { initialCode?: string; a
           <span>HEQ Run</span>
         </div>
         <h1>
-          اعمل فيديوهاتك <span className="gradient">على جهازك</span>
+          وكيلك الهجين <span className="gradient">على جهازك</span>
         </h1>
-        <p className="muted">الدخول بنفس حساب HEQ Run تبع الموقع عبر شاشة الموافقة.</p>
+        <p className="muted">برمجة، طرفية، مواقع حية، وفيديوهات موشن — سجّل الدخول بحساب HEQ Run عبر شاشة الموافقة.</p>
         {code ? (
           <>
-            <p className="muted">فتحنا صفحة الموافقة بالمتصفح. تأكد من الحساب والرمز ثم اضغط السماح:</p>
+            <p className="muted">تم فتح صفحة الموافقة في المتصفح. تأكد من الحساب والرمز ثم اضغط «السماح»:</p>
             <div className="code">{code}</div>
-            <p className="muted small">ناطرين الموافقة…</p>
+            <p className="muted small">بانتظار الموافقة…</p>
             <button
               className="btn-ghost"
               style={{ marginTop: 8 }}
@@ -301,10 +453,10 @@ function SignIn({ initialCode = '', authNotice = '' }: { initialCode?: string; a
                 window.heq
                   .signIn()
                   .then((result) => setCode(result.code))
-                  .catch(() => setError('ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.'));
+                  .catch(() => setError('تعذر الاتصال بالخادم. تأكد من اتصالك بالإنترنت وحاول مجدداً.'));
               }}
             >
-              اطلب رمزاً جديداً
+              طلب رمز جديد
             </button>
           </>
         ) : (
@@ -315,10 +467,10 @@ function SignIn({ initialCode = '', authNotice = '' }: { initialCode?: string; a
               window.heq
                 .signIn()
                 .then((result) => setCode(result.code))
-                .catch(() => setError('ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.'));
+                .catch(() => setError('تعذر الاتصال بالخادم. تأكد من اتصالك بالإنترنت وحاول مجدداً.'));
             }}
           >
-            الدخول من الموقع
+            تسجيل الدخول عبر المتصفح
           </button>
         )}
         {error && <p className="error">{error}</p>}
@@ -327,28 +479,94 @@ function SignIn({ initialCode = '', authNotice = '' }: { initialCode?: string; a
   );
 }
 
-function ToolStep({ step }: { step: ToolStepData }) {
-  const [open, setOpen] = useState(false);
-  const target = (step.args.path || step.args.spec || step.args.name || '') as string;
-  const title = step.state === 'running' ? step.stages[step.stages.length - 1] || 'ثواني…' : TOOL_NAMES[step.name] || step.name;
+function DiffPreview({ preview }: { preview: string }) {
   return (
-    <div className={`tool ${step.state}`}>
-      <button className="tool-head" onClick={() => setOpen(!open)}>
-        <span className="dot" />
-        <span>{title}</span>
-        {target && <code>{target}</code>}
-        {step.state === 'running' && step.progress !== undefined && <span className="pct">{Math.round(step.progress * 100)}%</span>}
-        <span className="chev">{open ? '−' : '+'}</span>
+    <div className="diff-block" dir="ltr">
+      {preview.split('\n').map((line, i) => {
+        const cls = line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx';
+        return (
+          <div key={i} className={`diff-line ${cls}`}>
+            {line}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: ToolStepData; onOpenFile?: (p: string) => void; onOpenTerminal?: () => void; onOpenBrowser?: () => void }) {
+  const isTerminal = step.name === 'run_command';
+  const isBrowser = step.name.startsWith('browser_');
+  const hasDiff = Boolean(step.diff?.preview);
+  const [open, setOpen] = useState(() => hasDiff || step.state === 'failed' || (isTerminal && Boolean(step.output)));
+
+  useEffect(() => {
+    if (hasDiff || step.state === 'failed') setOpen(true);
+  }, [hasDiff, step.state]);
+
+  const target = String(step.args.command || step.args.url || step.args.path || step.args.query || step.args.pattern || step.args.spec || step.args.name || '');
+  const title =
+    step.state === 'running'
+      ? step.stages[step.stages.length - 1] || LIVE_TOOL_VERBS[step.name] || 'يعمل هجين…'
+      : TOOL_NAMES[step.name] || step.name;
+  const filePath = typeof step.args.path === 'string' ? step.args.path : '';
+
+  return (
+    <div className={`tool-flow ${step.state}`}>
+      <button type="button" className="tool-flow-head" onClick={() => setOpen(!open)}>
+        <span className={`tool-node ${step.state}`}>
+          {step.state === 'running' ? <span className="spinner-ring" /> : <Icon d={toolIconPath(step.name)} size={13} />}
+        </span>
+        <span className="tool-flow-title">{title}</span>
+        {target && <code className="tool-flow-target">{target}</code>}
+        <span className="tool-flow-meta">
+          {step.diff && (
+            <span className="diff-pills" dir="ltr">
+              <span className="diff-pill-add">+{step.diff.added}</span>
+              <span className="diff-pill-del">-{step.diff.removed}</span>
+            </span>
+          )}
+          {isTerminal && step.state !== 'running' && typeof step.exitCode === 'number' && (
+            <span className={`exit-pill ${step.exitCode === 0 ? 'ok' : 'bad'}`} dir="ltr">
+              {step.exitCode === 0 ? '✓ 0' : `✕ ${step.exitCode}`}
+            </span>
+          )}
+          {typeof step.durationMs === 'number' && step.durationMs > 0 && (
+            <span className="muted small" dir="ltr">
+              {(step.durationMs / 1000).toFixed(1)}s
+            </span>
+          )}
+          {step.state === 'running' && step.progress !== undefined && <span className="pct">{Math.round(step.progress * 100)}%</span>}
+          {isBrowser && onOpenBrowser && (
+            <span
+              className="flow-jump-link"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenBrowser();
+              }}
+            >
+              عرض المتصفح
+            </span>
+          )}
+          <span className={`chev ${open ? 'open' : ''}`}>
+            <Icon d={ICONS.chevron} size={13} />
+          </span>
+        </span>
       </button>
+
       {step.state === 'running' && step.progress !== undefined && (
-        <div className="bar thin">
-          <div style={{ width: `${step.progress * 100}%` }} />
+        <div className="tool-flow-progress">
+          <div className="bar thin">
+            <div style={{ width: `${step.progress * 100}%` }} />
+          </div>
         </div>
       )}
-      {step.state === 'failed' && <p className="tool-error">{step.error}</p>}
+
+      {step.state === 'failed' && step.error && <p className="tool-flow-error">{step.error}</p>}
+
       {open && (
-        <div className="tool-body">
-          {step.stages.length > 0 && (
+        <div className="tool-flow-body">
+          {step.stages.length > 1 && (
             <ol className="stages">
               {step.stages.map((stage, index) => (
                 <li key={index} className={index === step.stages.length - 1 && step.state === 'running' ? 'now' : ''}>
@@ -357,18 +575,44 @@ function ToolStep({ step }: { step: ToolStepData }) {
               ))}
             </ol>
           )}
-          <pre>
-            {JSON.stringify(step.args, null, 2)}
-            {step.detail ? `\n\n${step.detail}` : ''}
-          </pre>
+
+          {isTerminal && (
+            <div className="term-inline" dir="ltr">
+              <div className="term-cmd-row">
+                <span className="term-prompt">$</span>
+                <span>{String(step.args.command || '')}</span>
+                {onOpenTerminal && (
+                  <button type="button" className="term-open-btn" onClick={onOpenTerminal}>
+                    فتح بالطرفية
+                  </button>
+                )}
+              </div>
+              <pre className="term-out">{step.output || (step.state === 'running' ? 'جارٍ التشغيل…' : '(لا توجد مخرجات)')}</pre>
+            </div>
+          )}
+
+          {hasDiff && step.diff?.preview && (
+            <div className="diff-wrap">
+              <DiffPreview preview={step.diff.preview} />
+              {filePath && onOpenFile && (
+                <button type="button" className="link small" style={{ marginTop: 6 }} onClick={() => onOpenFile(filePath)}>
+                  فتح {filePath} في عارض الكود
+                </button>
+              )}
+            </div>
+          )}
+
+          {!isTerminal && !hasDiff && step.detail && (
+            <pre className="tool-raw" dir="ltr">
+              {step.detail}
+            </pre>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-// The same plans page as the site: Hajeen, today's credits, a badge per plan, then what things cost.
-// The desktop adds what only it has: the conversation limits and HEQ Ultra.
 type SitePlan = {
   id: string;
   dailyCredits: number;
@@ -386,8 +630,7 @@ type SitePlan = {
 type Credits = { usage: Usage | null; plans: SitePlan[]; costs: Record<string, number> };
 const SITE_PLAN_NAMES: Record<string, string> = { free: 'مجانية', pro: 'HEQ Pro', studio: 'HEQ Pro+' };
 const TIERS: Record<string, PlanTier> = { free: 'free', pro: 'pro', studio: 'pro_plus' };
-
-const Check = () => <Icon d="M5 12l5 5L19 7" />;
+const Check = () => <Icon d={ICONS.check} size={15} />;
 
 function Plans({
   models,
@@ -416,7 +659,7 @@ function Plans({
     ? [
         { label: 'خطة أو تعديل فيديو', value: credits.costs.videoPlan },
         { label: 'كتابة نص فيديو', value: credits.costs.videoPlan },
-        { label: 'الرندر على جهازك', value: 0 },
+        { label: 'التصدير المحلي وأوامر الطرفية', value: 0 },
       ]
     : [];
 
@@ -428,9 +671,9 @@ function Plans({
     if (res?.ok) {
       await window.heq.credits().then(setCredits);
       onRefresh?.();
-      setSyncNote('تم تحديث الاشتراك والمزايا من HEQ Link.');
+      setSyncNote('تم تحديث الاشتراك والمزايا من HEQ Link بنجاح.');
     } else {
-      setSyncNote(res?.error || 'تعذر المزامنة الآن.');
+      setSyncNote(res?.error || 'تعذرت المزامنة حالياً.');
     }
     setSyncing(false);
   };
@@ -441,11 +684,11 @@ function Plans({
         <h1>
           باقات <span className="gradient">منظومة HEQ</span>
         </h1>
-        <p className="muted">الاشتراك في HEQ Pro و HEQ Pro+ يتم عبر تطبيق HEQ Link على Google Play ويتفعّل تلقائياً في HEQ Run. الرندر على جهازك ببلاش دايماً.</p>
+        <p className="muted">الاشتراك في HEQ Pro و HEQ Pro+ يتم عبر تطبيق HEQ Link على Google Play ويتفعّل تلقائياً في HEQ Run. التصدير المحلي وتشغيل الطرفية مجانيان دائماً.</p>
       </div>
 
       <div className="plans-hajeen">
-        <Speech text="اشتراك واحد عبر تطبيق HEQ Link يفتح لك المزايا في HEQ Run وكامل المنظومة بدون دفع منفصل هنا." />
+        <Speech text="اشتراك واحد عبر تطبيق HEQ Link يفتح لك مستويات هجين المتقدمة في HEQ Run وكامل المنظومة." />
       </div>
 
       <div className="glass note">
@@ -460,7 +703,7 @@ function Plans({
           <>
             اربط حسابك بـ <b>HEQ Link</b> أولاً، ثم اشترك في <b>HEQ Pro</b> أو <b>HEQ Pro+</b> من تطبيق HEQ Link على Google Play ليتفعّل تلقائياً هنا.{' '}
             <button type="button" className="link" onClick={() => window.heq.openExternal(`${server}/auth/heqlink/start?mode=link`)}>
-              اربط حسابك بـ HEQ Link
+              ربط حساب HEQ Link
             </button>
           </>
         )}
@@ -472,7 +715,7 @@ function Plans({
           <div className="today-row">
             <span className="today-label">
               <CreditSymbol state={percent <= 20 ? 'low' : 'idle'} size={40} />
-              رصيدك اليوم
+              رصيدك اليومي
             </span>
             <span dir="ltr" className="today-count">
               {usage.remaining} / {total}
@@ -483,7 +726,7 @@ function Plans({
           </div>
           {Boolean(usage.bonus) && (
             <div className="today-row muted small">
-              <span>رصيد الهدايا، والمجموع {usage.remaining + usage.bonus}</span>
+              <span>رصيد إضافي، والمجموع {usage.remaining + usage.bonus}</span>
               <span dir="ltr">{usage.bonus}</span>
             </div>
           )}
@@ -495,26 +738,26 @@ function Plans({
           const featured = plan.id === 'pro';
           const current = (usage?.plan || models?.plan) === plan.id;
           const limits = limitsOf(plan.id);
-          const hasUltra = Boolean(plan.ultraModel ?? limits?.ultra ?? plan.priceUsd > 0);
+          const hasPro = Boolean(plan.ultraModel ?? limits?.ultra ?? plan.priceUsd > 0);
           const dailyPosts = plan.agentPostsDaily ?? limits?.agentPostsDaily ?? (plan.id === 'studio' ? 10 : plan.id === 'pro' ? 5 : 1);
           const insights = plan.linkInsights ?? limits?.linkInsights ?? (plan.id === 'studio' ? 'full' : plan.id === 'pro' ? 'basic' : 'none');
           const metrics = plan.agentPostMetrics ?? limits?.agentPostMetrics ?? plan.id !== 'free';
           const schedule = plan.agentSchedule ?? limits?.agentSchedule ?? (plan.id === 'studio' ? 'auto' : plan.id === 'pro' ? 'manual' : 'none');
           const features = [
-            `${plan.dailyCredits} رصيد كل يوم`,
+            `${plan.dailyCredits} رصيد يومياً`,
+            hasPro ? 'HEQ Auto و HEQ Pro و HEQ Hybrid' : 'HEQ Auto و HEQ Lite',
             `فيديو حتى ${plan.maxVideoSeconds} ثانية`,
             `${plan.maxImages} صور لكل فيديو`,
             plan.watermark ? 'علامة HEQ Run على الفيديو' : 'بدون علامة مائية',
             limits ? `ذاكرة المحادثة ${tokens(limits.context)} توكن` : '',
             limits ? `حد كل محادثة ${tokens(limits.session)} توكن` : '',
-            hasUltra ? 'HEQ Lite و HEQ Ultra' : 'HEQ Lite',
             `نشر الوكيل على HEQ Link: حتى ${dailyPosts} منشورات يومياً`,
             insights === 'full'
               ? 'إحصائيات HEQ Link الكاملة (30 يوماً + أفضل الأوقات)'
               : insights === 'basic'
               ? 'إحصائيات HEQ Link الأساسية (7 أيام)'
               : 'بدون إحصائيات HEQ Link للوكيل',
-            metrics ? 'نتائج وتفاعل منشورات الوكيل (24 ساعة و7 أيام)' : 'بدون تقارير تفاعل لمنشورات الوكيل',
+            metrics ? 'تقارير تفاعل منشورات الوكيل (24 ساعة و7 أيام)' : 'بدون تقارير تفاعل لمنشورات الوكيل',
             schedule === 'auto'
               ? 'جدولة منشورات الوكيل (يدوياً أو أفضل وقت تلقائياً)'
               : schedule === 'manual'
@@ -558,7 +801,7 @@ function Plans({
                   onClick={() => window.heq.openExternal(`${server}/auth/heqlink/start?mode=link`)}
                   className={featured ? 'btn-primary plan-button' : 'btn-ghost plan-button'}
                 >
-                  اربط حساب HEQ Link
+                  ربط حساب HEQ Link
                 </button>
               )}
             </article>
@@ -566,7 +809,6 @@ function Plans({
         })}
       </div>
 
-      {/* مكان محجوز لإعلانات الخطة المجانية مستقبلاً (معطّل حالياً) */}
       {(!usage || usage.plan === 'free') && (
         <div data-ad-slot="heq-run-desktop-free-plan" aria-hidden="true" style={{ display: 'none' }} />
       )}
@@ -577,17 +819,13 @@ function Plans({
             <div key={cost.label} className="glass cost">
               <span className="muted">{cost.label}</span>
               <span className="cost-value" dir="ltr">
-                {cost.value === 0 ? 'ببلاش' : cost.value}
+                {cost.value === 0 ? 'مجاني' : cost.value}
                 {cost.value !== 0 && <CreditSymbol size={26} />}
               </span>
             </div>
           ))}
         </div>
       )}
-
-      <div className="glass note">
-        <b>HEQ Lite</b> {MODEL_INFO.lite}. <b>HEQ Ultra</b> {MODEL_INFO.ultra}، ومتاح في باقتي HEQ Pro و HEQ Pro+.
-      </div>
     </div>
   );
 }
@@ -612,10 +850,7 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
     if (busy) return;
     setBusy(true);
     setResult(null);
-    const res = await window.heq.shareVideoToHeqLink(videoPath, {
-      description: description.trim(),
-      privacy_level: privacy,
-    });
+    const res = await window.heq.shareVideoToHeqLink(videoPath, { description: description.trim(), privacy_level: privacy });
     setResult(res);
     setBusy(false);
   };
@@ -625,8 +860,8 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
       <div className="glass note" style={{ marginTop: 8 }}>
         <p className="small">
           {result.moderation_status === 'pending'
-            ? 'تم رفع الفيديو إلى HEQ Link وهو قيد المراجعة وسيظهر للآخرين بعد الموافقة.'
-            : 'تم نشر الفيديو على HEQ Link بنجاح!'}
+            ? 'تم رفع الفيديو إلى HEQ Link وهو قيد المراجعة وسيظهر بعد الموافقة.'
+            : 'تم نشر الفيديو على HEQ Link بنجاح.'}
         </p>
         {result.watch_url && (
           <button type="button" className="btn-primary" style={{ marginTop: 8, width: '100%' }} onClick={() => window.heq.openExternal(result.watch_url!)}>
@@ -640,7 +875,7 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
   if (!open) {
     return (
       <button type="button" className="btn-primary" style={{ width: '100%', marginTop: 6 }} onClick={() => setOpen(true)}>
-        انشر على HEQ Link
+        نشر على HEQ Link
       </button>
     );
   }
@@ -648,7 +883,7 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
   return (
     <div className="glass note" style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div className="today-row">
-        <b>انشر على HEQ Link</b>
+        <b>نشر على HEQ Link</b>
         <button type="button" className="link" onClick={() => setOpen(false)}>
           إلغاء
         </button>
@@ -658,7 +893,7 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
         onChange={(event) => setDescription(event.target.value)}
         maxLength={500}
         rows={2}
-        placeholder="وصف قصير للفيديو (اختياري)…"
+        placeholder="وصف مختصر للفيديو (اختياري)…"
         style={{ width: '100%', padding: 8, borderRadius: 10, background: 'rgba(0,0,0,0.3)', color: '#fff', border: '1px solid rgba(255,255,255,0.12)' }}
       />
       <select
@@ -678,23 +913,39 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
   );
 }
 
+const QUICK_STARTS = [
+  { icon: ICONS.terminal, title: 'طرفية واختبارات', desc: 'فحص المشروع وتشغيل الأوامر وإصلاح الأخطاء تلقائياً', prompt: 'افحص بنية المشروع الحالي وشغّل فحص الأنواع والاختبارات عبر الطرفية.' },
+  { icon: ICONS.code, title: 'برمجة وتطوير ميزة', desc: 'كتابة كود نظيف مع عرض الفروقات (Diff) قبل وبعد', prompt: 'حلّل الكود في هذا المشروع واقترح خطة تحسين معمارية ثم طبّقها خطوة بخطوة.' },
+  { icon: ICONS.globe, title: 'موقع ويب بمعاينة حية', desc: 'تصميم وبناء صفحة حديثة متجاوبة ومعاينتها مباشرة', prompt: 'ابنِ صفحة هبوط عصرية لمنتج تقني باللغة العربية مع معاينة حية.' },
+  { icon: ICONS.play, title: 'فيديو لايت موشن', desc: 'كتابة النص وتخطيط المشاهد والتصدير محلياً مجاناً', prompt: 'أنشئ فيديو لايت موشن تعريفي مدته 30 ثانية بفكرة مبتكرة.' },
+];
+
 export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [models, setModels] = useState<Models | null>(null);
-  const [model, setModel] = useState<ModelId>('lite');
+  const [model, setModel] = useState<ModelId>(() => rememberedStr('agent.model', 'auto', ['auto', 'pro', 'hybrid', 'lite'] as const));
+  const [tone, setTone] = useState<TonePreference>(() => rememberedStr('agent.tone', 'auto', ['auto', 'msa', 'dialect'] as const));
   const [page, setPage] = useState<Page>('chat');
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
-  const [showPreview, setShowPreview] = useState(() => remembered('panel.preview', true));
+  const [showInspector, setShowInspector] = useState(() => remembered('panel.preview', true));
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('browser');
+  const [browserState, setBrowserState] = useState<BrowserState>({ open: false, url: '', title: '', loading: false, consoleCount: 0, screenshot: '' });
+  const [browserUrlInput, setBrowserUrlInput] = useState('http://localhost:3000');
+  const [fileQuery, setFileQuery] = useState('');
+  const [activeFile, setActiveFile] = useState<{ path: string; content: string; error?: string } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
-  const [mode, setMode] = useState<'ask' | 'auto'>(() => (remembered('mode.auto', false) ? 'auto' : 'ask'));
+  const [mode, setMode] = useState<AgentMode>(() => rememberedStr('agent.mode', 'ask', ['plan', 'ask', 'auto'] as const));
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [dragOver, setDragOver] = useState(false);
   const [pick, setPick] = useState(0);
   const [context, setContext] = useState<Meter>({ used: 0, limit: 0 });
   const [session, setSession] = useState<Meter & { credits: number }>({ used: 0, limit: 0, credits: 0 });
+  const [lastRouted, setLastRouted] = useState<RoutedInfo | null>(null);
   const [video, setVideo] = useState('');
   const [site, setSite] = useState('');
   const [working, setWorking] = useState(false);
@@ -706,13 +957,42 @@ export function App() {
   const [publishScheduleVal, setPublishScheduleVal] = useState('');
   const [publishBusy, setPublishBusy] = useState(false);
   const [publishError, setPublishError] = useState('');
+  const [pendingCommand, setPendingCommand] = useState<PendingCommandRequest | null>(null);
   const [pendingAuthCode, setPendingAuthCode] = useState('');
   const [authNotice, setAuthNotice] = useState('');
   const end = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const stepsRef = useRef<Step[]>([]);
+
   useEffect(() => {
     stepsRef.current = steps;
   }, [steps]);
+
+  const openFileInInspector = async (filePath: string) => {
+    if (filePath.endsWith('.mp4')) {
+      setVideo(`${filePath}?t=${Date.now()}`);
+      setSite('');
+      setInspectorTab('preview');
+      setShowInspector(true);
+      return;
+    }
+    if (/\.html?$/i.test(filePath)) {
+      setSite(`${filePath}?t=${Date.now()}`);
+      setInspectorTab('preview');
+      setShowInspector(true);
+      return;
+    }
+    const res = await window.heq.readFile?.(filePath);
+    if (res?.ok && typeof res.content === 'string') {
+      setActiveFile({ path: filePath, content: res.content });
+      setInspectorTab('code');
+      setShowInspector(true);
+    } else {
+      setActiveFile({ path: filePath, content: '', error: res?.error || 'تعذر فتح الملف مباشرة.' });
+      setInspectorTab('code');
+      setShowInspector(true);
+    }
+  };
 
   useEffect(() => {
     window.heq.status().then(setStatus);
@@ -730,34 +1010,81 @@ export function App() {
         setPendingAuthCode(event.code);
       } else if (event.type === 'cancelled') {
         setPendingAuthCode('');
-        setAuthNotice('تم إلغاء تسجيل الدخول من المتصفح. يمكنك المحاولة مرة أخرى.');
+        setAuthNotice('تم إلغاء تسجيل الدخول من المتصفح. يمكنك المحاولة مجدداً.');
       } else if (event.type === 'expired') {
         setPendingAuthCode('');
         setAuthNotice('انتهت صلاحية رمز الدخول. اطلب رمزاً جديداً.');
       }
     });
+    window.heq.onBrowser?.((next) => {
+      setBrowserState((prev) => ({ ...prev, ...next }));
+      if (next.url) setBrowserUrlInput(next.url);
+    });
     window.heq.onAgent((event) => {
       const patch = (id: string, change: (step: ToolStepData) => Partial<ToolStepData>) =>
         setSteps((list) => list.map((step) => (step.kind === 'tool' && step.id === id ? { ...step, ...change(step) } : step)));
-      if (event.type === 'text' || event.type === 'notice') setSteps((list) => [...list, { kind: event.type, text: event.text }]);
-      if (event.type === 'tool') setWorking(true);
-      if (event.type === 'tool_done' || event.type === 'tool_failed') setWorking(false);
-      if (event.type === 'tool') setSteps((list) => [...list, { kind: 'tool', id: event.id, name: event.name, args: event.args, state: 'running', stages: [] }]);
+
+      if (event.type === 'text' || event.type === 'notice') {
+        setSteps((list) => [...list, { kind: event.type, text: event.text, routed: event.routed || null }]);
+      }
+      if (event.type === 'tool') {
+        setWorking(true);
+        setSteps((list) => [
+          ...list,
+          { kind: 'tool', id: event.id, name: event.name, args: event.args || {}, state: 'running', stages: [], startedAt: Date.now() },
+        ]);
+        if (event.name === 'run_command') {
+          setInspectorTab('terminal');
+          setShowInspector(true);
+        } else if (String(event.name || '').startsWith('browser_')) {
+          setInspectorTab('browser');
+          setShowInspector(true);
+        }
+      }
       if (event.type === 'stage') patch(event.id, (step) => ({ stages: [...step.stages, event.text] }));
       if (event.type === 'progress') patch(event.id, () => ({ progress: event.progress }));
+      if (event.type === 'terminal') {
+        patch(event.id, (step) => ({ output: ((step.output || '') + String(event.chunk || '')).slice(-14_000) }));
+      }
       if (event.type === 'tool_done') {
-        patch(event.id, () => ({ state: 'done', progress: undefined, detail: JSON.stringify(event.result, null, 2).slice(0, 2000) }));
+        setWorking(false);
+        patch(event.id, (step) => ({
+          state: 'done',
+          progress: undefined,
+          output: event.result?.output ?? step.output,
+          exitCode: typeof event.result?.exitCode === 'number' ? event.result.exitCode : step.exitCode,
+          durationMs: typeof event.result?.durationMs === 'number' ? event.result.durationMs : step.startedAt ? Date.now() - step.startedAt : undefined,
+          diff: event.result?.diff || step.diff,
+          detail: JSON.stringify(event.result, null, 2).slice(0, 2200),
+        }));
         if (event.result?.video) {
           setVideo(`${event.result.video}?t=${Date.now()}`);
           setSite('');
-          setShowPreview(true);
+          setInspectorTab('preview');
+          setShowInspector(true);
         }
         if (event.result?.site) {
           setSite(`${event.result.site}?t=${Date.now()}`);
-          setShowPreview(true);
+          setInspectorTab('preview');
+          setShowInspector(true);
         }
       }
-      if (event.type === 'tool_failed') patch(event.id, () => ({ state: 'failed', progress: undefined, error: event.error, detail: event.detail }));
+      if (event.type === 'tool_failed') {
+        setWorking(false);
+        patch(event.id, (step) => ({
+          state: 'failed',
+          progress: undefined,
+          durationMs: step.startedAt ? Date.now() - step.startedAt : undefined,
+          error: event.error,
+          detail: event.detail,
+        }));
+      }
+      if (event.type === 'confirm_command' && event.request) {
+        setPendingCommand(event.request);
+      }
+      if (event.type === 'command_resolved') {
+        setPendingCommand(null);
+      }
       if (event.type === 'confirm_publish' && event.draft) {
         setPendingPublish(event.draft);
         setPublishText(event.draft.content || '');
@@ -767,7 +1094,7 @@ export function App() {
       }
       if (event.type === 'publish_rejected') {
         setPublishBusy(false);
-        setPublishError(event.error || 'تم رفض المحتوى، يمكنك تعديله والمحاولة مجدداً.');
+        setPublishError(event.error || 'تم رفض المحتوى؛ يمكنك تعديله والمحاولة مجدداً.');
       }
       if (event.type === 'publish_result') {
         setPendingPublish(null);
@@ -778,17 +1105,19 @@ export function App() {
       if (event.type === 'usage') {
         setContext(event.limits.context);
         setSession((total) => ({ ...event.limits.session, credits: total.credits + event.usage.credits }));
+        if (event.routed) setLastRouted(event.routed);
         setStatus((current) => (current ? { ...current, usage: event.balance } : current));
       }
       if (event.type === 'done' || event.type === 'error') {
         setBusy(false);
-        setTimeout(() => window.heq.saveChat(stepsRef.current), 60);
         setWorking(false);
+        setPendingCommand(null);
+        setTimeout(() => window.heq.saveChat(stepsRef.current), 60);
         if (event.type === 'done') {
           setCheer(true);
-          setTimeout(() => setCheer(false), 2200);
+          setTimeout(() => setCheer(false), 2000);
         }
-        setProject(event.project);
+        if (event.project) setProject(event.project);
         if (event.type === 'error') setSteps((list) => [...list, { kind: 'stop', text: event.error }]);
       }
     });
@@ -797,33 +1126,122 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (status?.signedIn) window.heq.models().then(setModels);
+    if (status?.signedIn) {
+      window.heq.models().then(setModels);
+      window.heq.recipes().then(setRecipes);
+    }
   }, [status?.signedIn]);
 
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [steps]);
-  useEffect(() => remember('mode.auto', mode === 'auto'), [mode]);
   useEffect(() => {
-    if (status?.signedIn) window.heq.recipes().then(setRecipes);
-  }, [status?.signedIn]);
-  useEffect(() => remember('panel.files', showFiles), [showFiles]);
-  useEffect(() => remember('panel.preview', showPreview), [showPreview]);
+    end.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [steps, pendingCommand, pendingPublish]);
+  useEffect(() => { rememberStr('agent.mode', mode); }, [mode]);
+  useEffect(() => { rememberStr('agent.model', model); }, [model]);
+  useEffect(() => { rememberStr('agent.tone', tone); }, [tone]);
+  useEffect(() => { remember('panel.files', showFiles); }, [showFiles]);
+  useEffect(() => { remember('panel.preview', showInspector); }, [showInspector]);
 
-  // Opening a project shows its newest render straight away.
   useEffect(() => {
     const latest = (project?.files || []).filter((file) => file.path.endsWith('.mp4')).pop();
     setVideo((current) => current || (latest ? `${latest.path}?t=${Date.now()}` : ''));
   }, [project]);
 
+  // Allow `?demo=1` or `?page=account` in local Vite dev server for visual inspection.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const p = params.get('page');
+    if (p === 'account' || p === 'plans' || p === 'history') setPage(p);
+    if (params.get('demo') === '1') {
+      const t = setTimeout(() => {
+        setSteps([{ kind: 'user', text: 'طوّر طبقة التوجيه الهجين في المشروع وشغّل اختبارات التحقق والبناء عبر الطرفية.' }]);
+        (window as any).__heqDevDemo?.();
+        setWorking(true);
+        setBusy(true);
+        setLastRouted({ tier: 'pro' });
+        window.heq.pickAttachments?.().then((items) => {
+          if (items?.length) setAttachments(items);
+        });
+        window.heq.readFile?.('server/providers.js').then((res) => {
+          if (res?.ok && typeof res.content === 'string') setActiveFile({ path: 'server/providers.js', content: res.content });
+        });
+        setInspectorTab('browser');
+      }, 220);
+      return () => clearTimeout(t);
+    }
+  }, []);
+
+  const readBrowserFiles = async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList).slice(0, 6 - attachments.length);
+    const next: AttachmentItem[] = [];
+    for (const file of arr) {
+      if (file.type.startsWith('image/') && file.size <= 2_000_000) {
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+        if (dataUrl) {
+          const comma = dataUrl.indexOf(',');
+          next.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            kind: 'image',
+            name: file.name || 'image.png',
+            size: file.size,
+            mimeType: file.type,
+            dataBase64: comma >= 0 ? dataUrl.slice(comma + 1) : '',
+            previewUrl: dataUrl,
+          });
+        }
+      } else if (file.size <= 200_000) {
+        const textContent = await file.text().catch(() => '');
+        next.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'file',
+          name: file.name,
+          size: file.size,
+          textContent: textContent.slice(0, 20_000),
+        });
+      }
+    }
+    if (next.length) setAttachments((prev) => [...prev, ...next].slice(0, 6));
+  };
+
+  const attachFiles = async () => {
+    if (typeof window.heq.pickAttachments === 'function') {
+      const picked = await window.heq.pickAttachments();
+      if (picked?.length) setAttachments((prev) => [...prev, ...picked].slice(0, 6));
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
+  const formatBytes = (bytes?: number) => {
+    if (!bytes) return '';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${bytes} B`;
+  };
+
+  const filteredFiles = useMemo(() => {
+    const all = project?.files || [];
+    const q = fileQuery.trim().toLowerCase();
+    return q ? all.filter((f) => f.path.toLowerCase().includes(q)) : all;
+  }, [project, fileQuery]);
+
   const usage = status?.usage;
   const total = usage ? usage.limit + usage.bonus : 0;
   const left = usage ? usage.remaining + usage.bonus : 0;
   const limits = models?.limits;
-  const work = steps.filter((step): step is ToolStepData => step.kind === 'tool' && step.name !== 'list_project_files' && step.name !== 'read_file');
+  const allTools = steps.filter((step): step is ToolStepData => step.kind === 'tool');
+  const terminalTools = allTools.filter((step) => step.name === 'run_command');
+  const availableModels = models?.models?.length ? models.models : DEFAULT_MODELS;
+  const currentModelObj = availableModels.find((item) => item.id === model) || availableModels[0];
 
-  if (!status) return <div className="center muted">…</div>;
+  if (!status) return <div className="center muted">جارٍ التحميل…</div>;
   if (!status.signedIn) return <SignIn initialCode={pendingAuthCode} authNotice={authNotice} />;
 
-  // Typing "/" at the start opens the recipes; the rest of the word narrows them down.
   const slash = input.match(/^\/(\S*)$/);
   const matches = slash ? recipes.filter((item) => item.name.includes(slash[1]) || item.title.includes(slash[1])) : [];
   const choose = (item: Recipe) => {
@@ -832,40 +1250,65 @@ export function App() {
     setPick(0);
   };
 
-  const send = () => {
-    const text = input.trim();
-    if (!text || busy || slash) return;
-    setInput('');
+  const sendText = (override?: string) => {
+    const text = (override ?? input).trim();
+    const hasAtt = !override && attachments.length > 0;
+    if ((!text && !hasAtt) || busy || (!override && slash)) return;
+    const sentAttachments = override ? [] : attachments;
+    if (!override) {
+      setInput('');
+      setAttachments([]);
+    }
     setBusy(true);
-    setSteps((list) => [...list, { kind: 'user', text: recipe ? `/${recipe.name}  ${text}` : text }]);
-    window.heq.send(text, model, { mode, recipe: recipe?.name });
+    setSteps((list) => [
+      ...list,
+      {
+        kind: 'user',
+        text: recipe ? `/${recipe.name}  ${text}` : text || 'مرفقات مرسلة للتحليل',
+        ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
+      },
+    ]);
+    window.heq.send(text || 'حلّل المرفقات التالية وساعدني بها.', model, {
+      mode,
+      tone,
+      recipe: recipe?.name,
+      attachments: sentAttachments,
+    });
     setRecipe(null);
   };
 
   const newChat = () => {
     window.heq.reset();
     setSteps([]);
+    setPendingCommand(null);
+    setPendingPublish(null);
+    setLastRouted(null);
     setContext({ used: 0, limit: 0 });
     setSession({ used: 0, limit: 0, credits: 0 });
   };
 
-  // Hajeen thinks while the model answers, works while a tool runs, and smiles when a task ends.
   const mood = working ? 'generating' : busy ? 'thinking' : cheer ? 'success' : 'idle';
-  const modelName = models?.models.find((item) => item.id === model)?.name || 'HEQ Lite';
+  const hasHeqMemory = (project?.files || []).some((f) => f.path === 'HEQ.md');
 
   return (
     <div className="shell">
       <header className="top glass">
         <div className="top-side">
-          <button className={`icon-button ${showFiles ? 'on' : ''}`} onClick={() => setShowFiles(!showFiles)} title="المشروع والملفات" aria-pressed={showFiles}>
+          <button
+            className={`icon-button ${showFiles ? 'on' : ''}`}
+            onClick={() => setShowFiles(!showFiles)}
+            title="مستكشف المشروع"
+            aria-pressed={showFiles}
+          >
             <Icon d={ICONS.folder} />
           </button>
-          {/* The logo opens the app's menu: every page lives here instead of tabs along the top. */}
+
           <Menu
             className="brand-button"
+            alignStart
             label={
               <span className="brand">
-                <Mark />
+                <Mark size={24} />
                 <span>HEQ Run</span>
               </span>
             }
@@ -874,10 +1317,10 @@ export function App() {
               <nav className="app-menu" aria-label="الصفحات">
                 {(
                   [
-                    ['chat', 'المحادثة', 'اشتغل مع هجين على فيديو أو موقع'],
-                    ['history', 'المحادثات والمشاريع', 'ارجع لمحادثة قديمة أو مشروع تاني'],
-                    ['plans', 'الخطط والرصيد', 'رصيدك اليوم وشو بتعطيك كل خطة'],
-                    ['account', 'الحساب والمهارات', 'حسابك، ومهاراتك اللي بتختارها بـ /'],
+                    ['chat', 'مساحة العمل والمحادثة', 'برمجة، طرفية، مواقع، وفيديوهات مع هجين'],
+                    ['history', 'المحادثات والمشاريع', 'العودة إلى محادثة سابقة أو مشروع آخر'],
+                    ['plans', 'الخطط والرصيد', 'رصيدك اليومي ومزايا باقات منظومة HEQ'],
+                    ['account', 'الإعدادات والمهارات', 'الحساب، أسلوب هجين، والمهارات المخصصة'],
                   ] as const
                 ).map(([id, title, hint]) => (
                   <button key={id} className={`menu-item ${page === id ? 'active' : ''}`} onClick={() => (close(), setPage(id))}>
@@ -888,85 +1331,66 @@ export function App() {
               </nav>
             )}
           </Menu>
+
+          {page === 'chat' && project && (
+            <button
+              type="button"
+              className="project-pill"
+              onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
+              title={project.dir}
+            >
+              <span className="project-dot" />
+              <span>{project.name}</span>
+              {hasHeqMemory && <span className="mem-chip">HEQ.md</span>}
+            </button>
+          )}
         </div>
+
         <div className="page-title">{PAGE_TITLES[page]}</div>
+
         <div className="top-side end">
-          <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={28} /><span dir="ltr">{left}</span></span>}>
+          {page === 'chat' && (
+            <button type="button" className="btn-ghost compact-btn" onClick={newChat} disabled={busy} title="محادثة جديدة">
+              <Icon d={ICONS.plus} size={15} />
+              <span>جديدة</span>
+            </button>
+          )}
+
+          <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={24} /><span dir="ltr">{left}</span></span>}>
             {() => (
               <div className="usage-menu">
-                <Bar label={`الرصيد: ${left} من ${total}`} value={left} limit={total} left />
-                <p className="muted small renew">بيتجدد بعد {untilRenewal(now)}</p>
-                <Bar label="ذاكرة المحادثة" value={context.used} limit={context.limit || limits?.context || 0} hint={`${tokens(context.used)} / ${tokens(context.limit || limits?.context || 0)}`} />
-                <Bar label="استهلاك المحادثة" value={session.used} limit={session.limit || limits?.session || 0} hint={`${tokens(session.used)} / ${tokens(session.limit || limits?.session || 0)}`} />
-                <p className="muted small renew">هالمحادثة صرفت {session.credits} رصيد</p>
+                <Bar label={`الرصيد اليومي: ${left} من ${total}`} value={left} limit={total} left />
+                <p className="muted small renew">يتجدد بعد {untilRenewal(now)}</p>
+                <Bar label="ذاكرة السياق" value={context.used} limit={context.limit || limits?.context || 0} hint={`${tokens(context.used)} / ${tokens(context.limit || limits?.context || 0)}`} />
+                <Bar label="استهلاك الجلسة" value={session.used} limit={session.limit || limits?.session || 0} hint={`${tokens(session.used)} / ${tokens(session.limit || limits?.session || 0)}`} />
+                <p className="muted small renew">استهلكت هذه الجلسة {session.credits} رصيد</p>
               </div>
             )}
           </Menu>
+
           <Menu
             label={
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span className="account-trigger">
                 {status.user?.avatar ? (
-                  <img
-                    src={status.user.avatar}
-                    alt=""
-                    style={{ width: 22, height: 22, borderRadius: '50%', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.25)' }}
-                  />
+                  <img src={status.user.avatar} alt="" className="avatar-img" />
                 ) : (
-                  <span
-                    style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      background: 'rgba(157,147,255,0.28)',
-                      color: '#e3dfff',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}
-                  </span>
+                  <span className="avatar-fallback sm">{(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}</span>
                 )}
-                <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>
-                  {status.user?.name || 'حسابي'}
-                </span>
+                <span className="account-trigger-name">{status.user?.name || 'حسابي'}</span>
                 <span className="pill">{PLAN_NAMES[usage?.plan || 'free'] || usage?.plan}</span>
               </span>
             }
           >
             {(close) => (
               <div className="account-menu">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)', marginBottom: 4 }}>
+                <div className="account-menu-head">
                   {status.user?.avatar ? (
-                    <img
-                      src={status.user.avatar}
-                      alt=""
-                      style={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.2)' }}
-                    />
+                    <img src={status.user.avatar} alt="" className="avatar-img md" />
                   ) : (
-                    <span
-                      style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: '50%',
-                        background: 'rgba(157,147,255,0.25)',
-                        color: '#e3dfff',
-                        fontWeight: 600,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}
-                    </span>
+                    <span className="avatar-fallback md">{(status.user?.name || status.user?.email || 'H').charAt(0).toUpperCase()}</span>
                   )}
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {status.user?.name || 'حساب HEQ Run'}
-                    </div>
+                    <div className="account-menu-name">{status.user?.name || 'حساب HEQ Run'}</div>
                     {status.user?.heq_id && (
                       <div className="small" style={{ color: '#c4beff' }} dir="ltr">
                         @{status.user.heq_id}
@@ -983,13 +1407,7 @@ export function App() {
                 <button className="menu-item" onClick={() => (close(), setPage('plans'))}>
                   الخطط والأسعار
                 </button>
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    close();
-                    void window.heq.switchAccount();
-                  }}
-                >
+                <button className="menu-item" onClick={() => (close(), void window.heq.switchAccount())}>
                   تبديل الحساب
                 </button>
                 <button className="menu-item danger" onClick={() => (close(), void window.heq.signOut().then(setStatus))}>
@@ -998,36 +1416,26 @@ export function App() {
               </div>
             )}
           </Menu>
-          <button className={`icon-button ${showPreview ? 'on' : ''}`} onClick={() => setShowPreview(!showPreview)} title="المعاينة" aria-pressed={showPreview}>
-            <Icon d={ICONS.play} />
-          </button>
+
+          {page === 'chat' && (
+            <button
+              className={`icon-button ${showInspector ? 'on' : ''}`}
+              onClick={() => setShowInspector(!showInspector)}
+              title="لوحة المعاينة والطرفية والمهام"
+              aria-pressed={showInspector}
+            >
+              <Icon d={ICONS.panel} />
+            </button>
+          )}
         </div>
       </header>
 
       {status.updateAvailable && (
-        <div
-          className="glass"
-          style={{
-            margin: '0 12px 6px',
-            padding: '8px 14px',
-            borderRadius: 14,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            borderColor: 'rgba(157,147,255,0.4)',
-            fontSize: 12,
-          }}
-        >
+        <div className="glass update-banner">
           <span>
             يتوفر إصدار جديد من HEQ Run Desktop (<b>v{status.updateAvailable.latestVersion}</b>) — الإصدار الحالي v{status.updateAvailable.currentVersion}.
           </span>
-          <button
-            type="button"
-            className="btn-primary"
-            style={{ height: 30, padding: '0 14px', fontSize: 12 }}
-            onClick={() => window.heq.openExternal(status.updateAvailable!.downloadUrl)}
-          >
+          <button type="button" className="btn-primary compact-primary" onClick={() => window.heq.openExternal(status.updateAvailable!.downloadUrl)}>
             تنزيل التحديث
           </button>
         </div>
@@ -1051,8 +1459,7 @@ export function App() {
           onOpenChat={async (id) => {
             const chat = await window.heq.openChat(id);
             if (!chat) return;
-            // A running step from a closed app can no longer finish, so it shows as stopped.
-            setSteps(chat.steps.map((step: Step) => (step.kind === 'tool' && step.state === 'running' ? { ...step, state: 'failed', error: 'وقفت لما تسكّر التطبيق.' } : step)));
+            setSteps(chat.steps.map((step: Step) => (step.kind === 'tool' && step.state === 'running' ? { ...step, state: 'failed', error: 'توقفت الخطوة عند إغلاق التطبيق.' } : step)));
             setContext({ used: 0, limit: 0 });
             setSession({ used: 0, limit: 0, credits: 0 });
             setPage('chat');
@@ -1063,6 +1470,8 @@ export function App() {
             newChat();
             setVideo('');
             setSite('');
+            setActiveFile(null);
+            setPage('chat');
           }}
         />
       ) : page === 'account' ? (
@@ -1072,6 +1481,10 @@ export function App() {
           server={status.server}
           appVersion={status.appVersion}
           planName={PLAN_NAMES[usage?.plan || 'free'] || usage?.plan || ''}
+          tone={tone}
+          onToneChange={setTone}
+          defaultMode={mode}
+          onDefaultModeChange={setMode}
           onPlans={() => setPage('plans')}
           onSignOut={() => void window.heq.signOut().then(setStatus)}
           onSwitchAccount={() => void window.heq.switchAccount()}
@@ -1082,96 +1495,187 @@ export function App() {
           onSkillsChanged={() => window.heq.recipes().then(setRecipes)}
         />
       ) : (
-        <div className="app" style={{ gridTemplateColumns: `${showFiles ? '250px ' : ''}minmax(0, 1fr)${showPreview ? (site ? ' minmax(380px, 42%)' : ' 320px') : ''}` }}>
+        <div
+          className="app"
+          style={{
+            gridTemplateColumns: `${showFiles ? '252px ' : ''}minmax(0, 1fr)${showInspector ? ' minmax(360px, 38%)' : ''}`,
+          }}
+        >
           {showFiles && (
             <aside className="side glass">
               <div className="panel-head">
-                <span className="label">المشروع</span>
-                <button className="icon-button small" onClick={() => setShowFiles(false)} title="سكّر">
-                  <Icon d={ICONS.close} />
+                <div className="panel-title-group">
+                  <Icon d={ICONS.folder} size={15} />
+                  <span className="label">مستكشف المشروع</span>
+                </div>
+                <button className="icon-button small" onClick={() => setShowFiles(false)} title="إغلاق اللوحة">
+                  <Icon d={ICONS.close} size={14} />
                 </button>
               </div>
-              <button className="btn-ghost project" onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo('')))}>
-                {project?.name || '…'}
+
+              <button
+                className="btn-ghost project"
+                onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
+                title={project?.dir}
+              >
+                <span className="project-name-text">{project?.name || 'اختر مجلداً…'}</span>
+                <span className="muted small">تغيير</span>
               </button>
+
+              <div className="file-search-wrap">
+                <Icon d={ICONS.search} size={14} />
+                <input
+                  className="file-search"
+                  value={fileQuery}
+                  onChange={(e) => setFileQuery(e.target.value)}
+                  placeholder="تصفية الملفات…"
+                />
+              </div>
+
               <div className="files">
-                {(project?.files || []).map((file) => (
-                  <button
-                    key={file.path}
-                    className="file"
-                    onClick={() =>
-                      file.path.endsWith('.mp4')
-                        ? (setVideo(`${file.path}?t=${Date.now()}`), setSite(''), setShowPreview(true))
-                        : /\.html?$/.test(file.path)
-                          ? (setSite(`${file.path}?t=${Date.now()}`), setShowPreview(true))
-                          : window.heq.reveal(file.path)
-                    }
-                  >
-                    {file.path}
-                  </button>
-                ))}
-                {!project?.files.length && <p className="muted small">المشروع فاضي. اطلب أول فيديو من المحادثة.</p>}
+                {filteredFiles.map((file) => {
+                  const badge = fileBadge(file.path);
+                  const isSelected = activeFile?.path === file.path;
+                  return (
+                    <button
+                      key={file.path}
+                      className={`file ${isSelected ? 'selected' : ''}`}
+                      onClick={() => openFileInInspector(file.path)}
+                      title={file.path}
+                    >
+                      <span className={`ext-badge ${badge.cls}`}>{badge.label}</span>
+                      <span className="file-path">{file.path}</span>
+                    </button>
+                  );
+                })}
+                {!filteredFiles.length && (
+                  <p className="muted small" style={{ padding: '12px 6px' }}>
+                    {project?.files.length ? 'لا توجد ملفات مطابقة للبحث.' : 'المجلد فارغ حالياً. اطلب من هجين بدء المشروع.'}
+                  </p>
+                )}
               </div>
             </aside>
           )}
 
           <main className="chat">
-            <div className="chat-head">
-              <div className="chat-who">
-                <CoreOrb mode={mood} size={34} />
-                <span>هجين</span>
-              <Menu label={modelName} className="model-button">
-                {(close) =>
-                  (models?.models || []).map((item) => (
-                    <button
-                      key={item.id}
-                      className={`menu-item model ${item.id === model ? 'active' : ''}`}
-                      onClick={() => {
-                        close();
-                        if (item.available) setModel(item.id);
-                        else setPage('plans');
-                      }}
-                    >
-                      <span className="model-name">
-                        {item.name} {!item.available && <span className="lock">بالخطط المدفوعة</span>}
-                      </span>
-                      <span className="muted small">{MODEL_INFO[item.id]}</span>
-                    </button>
-                  ))
-                }
-              </Menu>
-              </div>
-              <button className="btn-ghost" onClick={newChat} disabled={busy}>
-                <Icon d={ICONS.plus} />
-                محادثة جديدة
-              </button>
-            </div>
-
             <div className="steps">
               {!steps.length && (
                 <div className="hello">
-                  <CoreOrb mode="idle" size={150} followPointer />
-                  <Speech text="أنا هجين. احكيلي فكرتك: فيديو لايت موشن أو موقع!" />
-                  {status.motionReady === false && <p className="error">محرك الرندر مش موجود على هالجهاز.</p>}
+                  <CoreOrb mode="idle" size={126} followPointer />
+                  <div className="hello-badge">
+                    <Icon d={ICONS.spark} size={13} />
+                    <span>الوكيل الهجين • برمجة • طرفية • ويب • موشن</span>
+                  </div>
+                  <h2 className="hello-title">
+                    مرحباً، أنا <span className="gradient">هجين</span>
+                  </h2>
+                  <p className="muted hello-sub">
+                    أعمل مباشرة داخل مجلد مشروعك: أقرأ الكود، أعدّل الملفات، أشغّل الطرفية والاختبارات، وأبني المواقع وفيديوهات الموشن.
+                  </p>
+                  <div className="quick-grid">
+                    {QUICK_STARTS.map((card) => (
+                      <button key={card.title} type="button" className="quick-card glass" onClick={() => sendText(card.prompt)}>
+                        <span className="quick-icon">
+                          <Icon d={card.icon} size={16} />
+                        </span>
+                        <span className="quick-title">{card.title}</span>
+                        <span className="muted small">{card.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {status.motionReady === false && <p className="error small">ملاحظة: محرك تصدير الفيديو غير متوفر على هذا الجهاز حالياً.</p>}
                 </div>
               )}
+
               {steps.map((step, index) =>
                 step.kind === 'tool' ? (
-                  <ToolStep key={step.id} step={step} />
+                  <ToolStep
+                    key={step.id}
+                    step={step}
+                    onOpenFile={openFileInInspector}
+                    onOpenTerminal={() => {
+                      setInspectorTab('terminal');
+                      setShowInspector(true);
+                    }}
+                    onOpenBrowser={() => {
+                      setInspectorTab('browser');
+                      setShowInspector(true);
+                    }}
+                  />
                 ) : (
                   <div key={index} className={`msg ${step.kind}`}>
+                    {step.kind === 'text' && (
+                      <div className="msg-agent-head">
+                        <span className="agent-name-tag">هجين</span>
+                        {step.routed?.tier && (
+                          <span className="routed-pill">
+                            {step.routed.tier === 'pro' ? 'عميق' : step.routed.tier === 'hybrid' ? 'هجين متقدم' : 'سريع'}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {step.kind === 'user' && step.attachments && step.attachments.length > 0 && (
+                      <div className="msg-attachments">
+                        {step.attachments.map((att) =>
+                          att.kind === 'image' && att.previewUrl ? (
+                            <img key={att.id} src={att.previewUrl} alt={att.name} className="msg-att-img" />
+                          ) : (
+                            <span key={att.id} className="msg-att-file" dir="ltr">
+                              {att.name}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
                     {step.kind === 'user' ? step.text : <Rich text={step.text} />}
                   </div>
                 )
               )}
+
+              {pendingCommand && (
+                <div className={`glass approval-card ${pendingCommand.risk === 'dangerous' ? 'danger' : ''}`}>
+                  <div className="approval-head">
+                    <div className="approval-title">
+                      <Icon d={ICONS.terminal} size={16} />
+                      <b>موافقة مطلوبة لتشغيل أمر في الطرفية</b>
+                    </div>
+                    <span className={`risk-badge ${pendingCommand.risk}`}>
+                      {pendingCommand.risk === 'dangerous' ? 'أمر حساس — تحقق بعناية' : 'تنفيذ محلي'}
+                    </span>
+                  </div>
+                  <pre className="approval-cmd" dir="ltr">
+                    $ {pendingCommand.command}
+                  </pre>
+                  {pendingCommand.cwd && (
+                    <div className="muted small" dir="ltr">
+                      cwd: {pendingCommand.cwd}
+                    </div>
+                  )}
+                  <div className="approval-actions">
+                    <button
+                      type="button"
+                      className="btn-primary compact-primary"
+                      onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'allow' })}
+                    >
+                      السماح والتشغيل
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'deny' })}
+                    >
+                      رفض الأمر
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {pendingPublish && (
                 <div className="glass note" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'rgba(157,147,255,0.45)' }}>
                   <div className="today-row">
                     <b>تأكيد النشر على HEQ Link</b>
                     <span className="muted small">
-                      {models?.heqLinkPublish
-                        ? `${models.heqLinkPublish.remainingToday} من ${models.heqLinkPublish.dailyLimit} متبقٍ اليوم`
-                        : ''}
+                      {models?.heqLinkPublish ? `${models.heqLinkPublish.remainingToday} من ${models.heqLinkPublish.dailyLimit} متبقٍ اليوم` : ''}
                     </span>
                   </div>
                   <textarea
@@ -1180,9 +1684,7 @@ export function App() {
                     rows={3}
                     style={{ width: '100%', padding: 8, borderRadius: 10, background: 'rgba(0,0,0,0.3)', color: '#fff', border: '1px solid rgba(255,255,255,0.12)' }}
                   />
-                  {pendingPublish.video_path && (
-                    <video src={`heq-file://project/${pendingPublish.video_path}`} controls style={{ maxHeight: 200, borderRadius: 10 }} />
-                  )}
+                  {pendingPublish.video_path && <video src={`heq-file://project/${pendingPublish.video_path}`} controls style={{ maxHeight: 200, borderRadius: 10 }} />}
                   {Array.isArray(pendingPublish.image_paths) && pendingPublish.image_paths.length > 0 && (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                       {pendingPublish.image_paths.slice(0, 4).map((p) => (
@@ -1214,11 +1716,7 @@ export function App() {
                       </button>
                     </div>
                   )}
-                  {publishError && (
-                    <p className="error small">
-                      {publishError} — يمكنك تعديل المنشور أعلاه وإعادة المحاولة.
-                    </p>
-                  )}
+                  {publishError && <p className="error small">{publishError} — يمكنك تعديل المنشور أعلاه وإعادة المحاولة.</p>}
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <button
                       type="button"
@@ -1263,16 +1761,45 @@ export function App() {
                   </div>
                 </div>
               )}
-              {busy && (
-                <div className="thinking">
-                  <CoreOrb mode={mood} size={26} />
-                  {working ? 'هجين عم يشتغل…' : 'هجين عم يفكر…'}
-                </div>
-              )}
+
+              {busy && (() => {
+                const runningTool = [...allTools].reverse().find((t) => t.state === 'running');
+                const liveVerb = runningTool
+                  ? runningTool.stages[runningTool.stages.length - 1] || LIVE_TOOL_VERBS[runningTool.name] || 'يعمل هجين الآن…'
+                  : 'يحلّل الطلب ويفكّر في الخطوة التالية…';
+                const liveSub = runningTool
+                  ? String(runningTool.args.url || runningTool.args.path || runningTool.args.command || runningTool.args.query || '')
+                  : '';
+                return (
+                  <div className="hajeen-live-presence">
+                    <div className="hajeen-orb-stage">
+                      <CoreOrb mode={mood} size={60} />
+                    </div>
+                    <div className="hajeen-live-copy">
+                      <div className="hajeen-live-verb">{liveVerb}</div>
+                      {liveSub && <code className="hajeen-live-sub">{liveSub}</code>}
+                    </div>
+                    <button type="button" className="live-stop-btn" onClick={() => window.heq.abort?.()}>
+                      <Icon d={ICONS.stop} size={11} />
+                      <span>إيقاف</span>
+                    </button>
+                  </div>
+                );
+              })()}
               <div ref={end} />
             </div>
 
             <footer className="composer-wrap">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files?.length) void readBrowserFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
               {matches.length > 0 && (
                 <div className="slash-menu glass-strong" role="listbox">
                   {matches.map((item, index) => (
@@ -1292,28 +1819,90 @@ export function App() {
                   ))}
                 </div>
               )}
-              <div className="composer-tabs">
-                <div className="mode-switch" role="radiogroup" aria-label="طريقة الشغل">
-                  <button role="radio" aria-checked={mode === 'ask'} className={mode === 'ask' ? 'on' : ''} onClick={() => setMode('ask')}>
-                    يسألني قبل كل خطوة
+
+              <div
+                className={`composer-dock ${dragOver ? 'drag-over' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOver(false);
+                  if (e.dataTransfer?.files?.length) void readBrowserFiles(e.dataTransfer.files);
+                }}
+              >
+                {/* Top Context & Attachments Bar: local project switcher, active skill, image & file attachments */}
+                <div className="composer-context-bar">
+                  <button
+                    type="button"
+                    className="ctx-folder-pill"
+                    onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
+                    title={project?.dir || 'اختر مجلد مشروع محلي من جهازك'}
+                  >
+                    <Icon d={ICONS.folder} size={13} />
+                    <span>{project?.name || 'اختر مشروعاً محلياً'}</span>
+                    <Icon d={ICONS.chevron} size={11} />
                   </button>
-                  <button role="radio" aria-checked={mode === 'auto'} className={mode === 'auto' ? 'on' : ''} onClick={() => setMode('auto')}>
-                    يقرر لحاله
-                  </button>
+
+                  {recipe && (
+                    <span className="recipe-chip">
+                      <Icon d={ICONS.spark} size={11} />
+                      <span>/{recipe.name}</span>
+                      <button type="button" onClick={() => setRecipe(null)} aria-label="إزالة المهارة">
+                        <Icon d={ICONS.close} size={10} />
+                      </button>
+                    </span>
+                  )}
+
+                  {attachments.map((att) =>
+                    att.kind === 'image' && att.previewUrl ? (
+                      <span key={att.id} className="att-chip is-image">
+                        <img src={att.previewUrl} alt={att.name} className="att-thumb" />
+                        <span className="att-info">
+                          <span className="att-name" dir="ltr">{att.name}</span>
+                          {att.size ? <span className="att-size" dir="ltr">{formatBytes(att.size)}</span> : null}
+                        </span>
+                        <button
+                          type="button"
+                          className="att-remove"
+                          onClick={() => setAttachments((list) => list.filter((x) => x.id !== att.id))}
+                          aria-label="إزالة المرفق"
+                        >
+                          <Icon d={ICONS.close} size={10} />
+                        </button>
+                      </span>
+                    ) : (
+                      <span key={att.id} className="att-chip">
+                        <span className={`ext-badge ${fileBadge(att.name).cls}`}>{fileBadge(att.name).label}</span>
+                        <span className="att-info">
+                          <span className="att-name" dir="ltr">{att.name}</span>
+                          {att.size ? <span className="att-size" dir="ltr">{formatBytes(att.size)}</span> : null}
+                        </span>
+                        <button
+                          type="button"
+                          className="att-remove"
+                          onClick={() => setAttachments((list) => list.filter((x) => x.id !== att.id))}
+                          aria-label="إزالة الملف"
+                        >
+                          <Icon d={ICONS.close} size={10} />
+                        </button>
+                      </span>
+                    )
+                  )}
                 </div>
-                {recipe && (
-                  <span className="recipe-chip">
-                    /{recipe.name}
-                    <button onClick={() => setRecipe(null)} aria-label="شيل المهارة">
-                      <Icon d={ICONS.close} />
-                    </button>
-                  </span>
-                )}
-              </div>
-              <div className="composer">
+
                 <textarea
                   value={input}
-                  placeholder={recipe ? `احكيلي فكرتك، وبمشي على مهارة «${recipe.title}»…` : 'احكي لهجين فكرتك، أو اكتب / لتختار مهارة…'}
+                  placeholder={recipe ? `اشرح طلبك وسيعمل هجين وفق مهارة «${recipe.title}»…` : 'اطلب من هجين كتابة كود، تشغيل أمر، تحليل صورة أو ملف، تصميم موقع، أو إنشاء فيديو…'}
+                  onPaste={(e) => {
+                    const files = Array.from(e.clipboardData?.files || []);
+                    if (files.length) {
+                      e.preventDefault();
+                      void readBrowserFiles(files);
+                    }
+                  }}
                   onChange={(event) => {
                     setInput(event.target.value);
                     setPick(0);
@@ -1334,64 +1923,356 @@ export function App() {
                     if (event.key === 'Escape' && slash) setInput('');
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault();
-                      send();
+                      sendText();
                     }
                   }}
                 />
-                <button className="send-icon" disabled={busy || !input.trim() || Boolean(slash)} onClick={send} aria-label="إرسال" title="إرسال">
-                  <Icon d={ICONS.send} />
-                </button>
+
+                <div className="composer-toolbar">
+                  <div className="composer-controls">
+                    <button
+                      type="button"
+                      className="composer-tool-btn"
+                      onClick={attachFiles}
+                      title="إرفاق صور أو ملفات (أو اسحبها وأفلتها هنا)"
+                    >
+                      <Icon d={ICONS.attach} size={14} />
+                    </button>
+
+                    <Menu
+                      up
+                      alignStart
+                      className="composer-model-btn"
+                      label={
+                        <span className="composer-model-label">
+                          <Icon d={ICONS.spark} size={13} />
+                          <span>{currentModelObj.name}</span>
+                        </span>
+                      }
+                    >
+                      {(close) =>
+                        availableModels.map((item) => (
+                          <button
+                            key={item.id}
+                            className={`menu-item model ${item.id === model ? 'active' : ''}`}
+                            onClick={() => {
+                              close();
+                              if (item.available) setModel(item.id);
+                              else setPage('plans');
+                            }}
+                          >
+                            <span className="model-name">
+                              <span>{item.name}</span>
+                              {item.badge && <span className="model-mini-badge">{item.badge}</span>}
+                              {!item.available && <span className="lock">في HEQ Pro</span>}
+                            </span>
+                            {item.description && <span className="muted small">{item.description}</span>}
+                          </button>
+                        ))
+                      }
+                    </Menu>
+
+                    <div className="composer-mode-pills" role="radiogroup" aria-label="وضع التنفيذ">
+                      {(
+                        [
+                          ['plan', 'تخطيط'],
+                          ['ask', 'موافقة ذكية'],
+                          ['auto', 'تلقائي'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={mode === id}
+                          className={mode === id ? 'on' : ''}
+                          onClick={() => setMode(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="composer-slash-btn"
+                      onClick={() => setInput('/')}
+                      title="إدراج مهارة (/)"
+                    >
+                      /
+                    </button>
+                  </div>
+
+                  {busy ? (
+                    <button type="button" className="send-icon stop" onClick={() => window.heq.abort?.()} aria-label="إيقاف التنفيذ" title="إيقاف التنفيذ">
+                      <Icon d={ICONS.stop} size={15} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="send-icon"
+                      disabled={(!input.trim() && attachments.length === 0) || Boolean(slash)}
+                      onClick={() => sendText()}
+                      aria-label="إرسال"
+                      title="إرسال"
+                    >
+                      <Icon d={ICONS.send} size={17} />
+                    </button>
+                  )}
+                </div>
               </div>
             </footer>
           </main>
 
-          {showPreview && (
-            <section className="preview glass">
-              <div className="panel-head">
-                <span className="label">المعاينة</span>
-                <button className="icon-button small" onClick={() => setShowPreview(false)} title="سكّر">
-                  <Icon d={ICONS.close} />
-                </button>
-              </div>
-              {site ? (
-                <>
-                  {/* The site runs with scripts but cut off from the app and the computer. */}
-                  <iframe key={site} className="site" src={`heq-file://project/${site}`} sandbox="allow-scripts allow-forms" title="معاينة الموقع" />
-                  <div className="site-actions">
-                    <button className="btn-ghost" onClick={() => window.heq.openPage(site.split('?')[0])}>
-                      افتح بالمتصفح
+          {showInspector && (
+            <section className="inspector glass">
+              <div className="inspector-head">
+                <div className="inspector-tabs" role="tablist">
+                  {(
+                    [
+                      ['browser', 'المتصفح', ICONS.globe, browserState.open ? 1 : 0],
+                      ['tasks', 'المهام', ICONS.tasks, allTools.length],
+                      ['terminal', 'الطرفية', ICONS.terminal, terminalTools.length],
+                      ['code', 'الكود', ICONS.code, activeFile ? 1 : 0],
+                      ['preview', 'المعاينة', ICONS.play, site || video ? 1 : 0],
+                    ] as const
+                  ).map(([id, label, icon, count]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={inspectorTab === id}
+                      className={`inspector-tab ${inspectorTab === id ? 'active' : ''}`}
+                      onClick={() => setInspectorTab(id)}
+                    >
+                      <Icon d={icon} size={13} />
+                      <span>{label}</span>
+                      {count > 0 && (id === 'tasks' || id === 'terminal') && <span className="tab-count">{count}</span>}
+                      {id === 'browser' && browserState.open && <span className="browser-live-dot" />}
                     </button>
-                    <button className="btn-ghost" onClick={() => setSite('')} disabled={!video}>
-                      رجوع للفيديو
-                    </button>
-                  </div>
-                </>
-              ) : video ? (
-                <>
-                  <video key={video} src={`heq-file://project/${video}`} controls />
-                  <DesktopShareToHeqLink videoPath={video} user={status.user} />
-                </>
-              ) : (
-                <div className="empty muted">الفيديو أو الموقع بيظهر هون</div>
-              )}
-              {(site || video) && (
-                <button className="reveal" onClick={() => window.heq.reveal((site || video).split('?')[0])}>
-                  افتح مكان الملف على جهازك
-                </button>
-              )}
-              {/* The path that led here: each step of this conversation, in order. */}
-              {work.length > 0 && (
-                <div className="work">
-                  <div className="label">خطوات الشغل</div>
-                  {work.map((step) => (
-                    <div key={step.id} className={`work-step ${step.state}`}>
-                      <span className={`dot ${step.state}`} />
-                      <span>{step.state === 'running' ? step.stages[step.stages.length - 1] || TOOL_NAMES[step.name] : TOOL_NAMES[step.name] || step.name}</span>
-                      {Boolean(step.args.path || step.args.spec || step.args.name) && <code>{String(step.args.path || step.args.spec || step.args.name)}</code>}
-                    </div>
                   ))}
                 </div>
-              )}
+                <button className="icon-button small" onClick={() => setShowInspector(false)} title="إغلاق اللوحة">
+                  <Icon d={ICONS.close} size={14} />
+                </button>
+              </div>
+
+              <div className="inspector-body">
+                {inspectorTab === 'browser' && (
+                  <div className="browser-pane">
+                    <form
+                      className="browser-addr-bar"
+                      dir="ltr"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const raw = browserUrlInput.trim();
+                        if (!raw) return;
+                        const targetUrl = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                        window.heq.browserOpen?.(targetUrl);
+                      }}
+                    >
+                      <span className={`browser-status-dot ${browserState.loading ? 'loading' : browserState.open ? 'live' : ''}`} />
+                      <input
+                        className="browser-url-input"
+                        value={browserUrlInput}
+                        onChange={(e) => setBrowserUrlInput(e.target.value)}
+                        placeholder="http://localhost:3000 أو https://..."
+                      />
+                      <button type="submit" className="btn-ghost compact-btn" dir="rtl">
+                        فتح
+                      </button>
+                    </form>
+
+                    {browserState.screenshot ? (
+                      <>
+                        <div className="browser-meta-row">
+                          <span className="browser-page-title">{browserState.title || browserState.url}</span>
+                          <span className={`state-chip ${browserState.consoleCount > 0 ? 'failed' : 'done'}`}>
+                            {browserState.consoleCount > 0 ? `${browserState.consoleCount} أخطاء Console` : 'Console سليم'}
+                          </span>
+                        </div>
+                        <div className="browser-viewport">
+                          <img src={browserState.screenshot} alt={browserState.title || 'معاينة المتصفح'} className="browser-shot" />
+                        </div>
+                        <div className="browser-actions">
+                          <button type="button" className="btn-primary compact-primary" onClick={() => window.heq.browserShow?.()}>
+                            فتح نافذة التحكم بالمتصفح
+                          </button>
+                          <button type="button" className="btn-ghost compact-btn" onClick={() => window.heq.browserClose?.()}>
+                            إغلاق المتصفح
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="empty-pane">
+                        <Icon d={ICONS.globe} size={28} />
+                        <p>متصفح هجين المدمج جاهز: اطلب من هجين فتح موقعك على localhost أو أي رابط، وسيتصفّحه وينقر ويفحص الأخطاء أمامك محلياً.</p>
+                        <button type="button" className="btn-ghost compact-btn" onClick={() => window.heq.browserShow?.()}>
+                          فتح نافذة المتصفح يدوياً
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === 'tasks' && (
+                  <div className="tasks-pane">
+                    {allTools.length === 0 ? (
+                      <div className="empty-pane">
+                        <Icon d={ICONS.tasks} size={26} />
+                        <p>ستظهر هنا خطوات التنفيذ الحيّة، الفروقات البرمجية، وتقدم المهام لحظة بلحظة.</p>
+                      </div>
+                    ) : (
+                      <div className="task-timeline">
+                        {allTools.map((step) => {
+                          const target = String(step.args.command || step.args.path || step.args.query || step.args.spec || step.args.name || '');
+                          const isCmd = step.name === 'run_command';
+                          return (
+                            <button
+                              key={step.id}
+                              type="button"
+                              className={`task-card ${step.state}`}
+                              onClick={() => {
+                                if (isCmd) setInspectorTab('terminal');
+                                else if (typeof step.args.path === 'string') openFileInInspector(step.args.path);
+                              }}
+                            >
+                              <div className="task-card-top">
+                                <span className={`tool-badge-icon ${step.state}`}>
+                                  {step.state === 'running' ? <span className="spinner-ring" /> : <Icon d={toolIconPath(step.name)} size={13} />}
+                                </span>
+                                <span className="task-card-title">
+                                  {step.state === 'running' ? step.stages[step.stages.length - 1] || TOOL_NAMES[step.name] || step.name : TOOL_NAMES[step.name] || step.name}
+                                </span>
+                                <span className={`state-chip ${step.state}`}>
+                                  {step.state === 'running' ? 'قيد التنفيذ' : step.state === 'done' ? 'مكتمل' : 'فشل'}
+                                </span>
+                              </div>
+                              {target && <code className="task-card-target">{target}</code>}
+                              {step.diff && (
+                                <div className="diff-pills" dir="ltr" style={{ marginTop: 4 }}>
+                                  <span className="diff-pill-add">+{step.diff.added}</span>
+                                  <span className="diff-pill-del">-{step.diff.removed}</span>
+                                </div>
+                              )}
+                              {step.state === 'running' && (
+                                <div className={`bar thin ${step.progress === undefined ? 'indeterminate' : ''}`} style={{ marginTop: 8 }}>
+                                  <div style={{ width: step.progress !== undefined ? `${step.progress * 100}%` : '45%' }} />
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === 'terminal' && (
+                  <div className="terminal-pane" dir="ltr">
+                    {terminalTools.length === 0 ? (
+                      <div className="empty-pane" dir="rtl">
+                        <Icon d={ICONS.terminal} size={26} />
+                        <p>عندما يشغّل هجين أوامر في الطرفية، سيظهر البث الحي للمخرجات هنا.</p>
+                      </div>
+                    ) : (
+                      terminalTools.map((step) => (
+                        <div key={step.id} className={`term-session ${step.state}`}>
+                          <div className="term-session-head">
+                            <span className="term-prompt">$</span>
+                            <span className="term-cmd">{String(step.args.command || '')}</span>
+                            {step.state === 'running' ? (
+                              <span className="state-chip running">RUNNING</span>
+                            ) : (
+                              <span className={`exit-pill ${step.exitCode === 0 ? 'ok' : 'bad'}`}>
+                                {step.exitCode === 0 ? '✓ 0' : `✕ ${step.exitCode ?? 1}`}
+                              </span>
+                            )}
+                          </div>
+                          <pre className="term-session-out">{step.output || (step.state === 'running' ? '…' : '(no output)')}</pre>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === 'code' && (
+                  <div className="code-pane">
+                    {!activeFile ? (
+                      <div className="empty-pane">
+                        <Icon d={ICONS.code} size={26} />
+                        <p>اختر أي ملف من مستكشف المشروع على اليمين لعرض محتواه هنا.</p>
+                      </div>
+                    ) : activeFile.error ? (
+                      <div className="empty-pane">
+                        <p className="error small">{activeFile.error}</p>
+                        <button type="button" className="btn-ghost" onClick={() => window.heq.reveal(activeFile.path)}>
+                          فتح موقع الملف في النظام
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="code-pane-head" dir="ltr">
+                          <code>{activeFile.path}</code>
+                          <div className="code-pane-actions" dir="rtl">
+                            <button
+                              type="button"
+                              className="btn-ghost compact-btn"
+                              onClick={() => navigator.clipboard?.writeText(activeFile.content)}
+                            >
+                              نسخ
+                            </button>
+                            <button type="button" className="btn-ghost compact-btn" onClick={() => window.heq.reveal(activeFile.path)}>
+                              إظهار بالمجلد
+                            </button>
+                          </div>
+                        </div>
+                        <div className="code-viewer" dir="ltr">
+                          {activeFile.content.split(/\r?\n/).map((line, i) => (
+                            <div key={i} className="code-line">
+                              <span className="code-ln">{i + 1}</span>
+                              <span className="code-txt">{line || ' '}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {inspectorTab === 'preview' && (
+                  <div className="preview-pane">
+                    {site ? (
+                      <>
+                        <iframe key={site} className="site" src={`heq-file://project/${site}`} sandbox="allow-scripts allow-forms" title="معاينة الموقع" />
+                        <div className="site-actions">
+                          <button className="btn-ghost" onClick={() => window.heq.openPage(site.split('?')[0])}>
+                            فتح في المتصفح
+                          </button>
+                          <button className="btn-ghost" onClick={() => setSite('')} disabled={!video}>
+                            عرض الفيديو
+                          </button>
+                        </div>
+                      </>
+                    ) : video ? (
+                      <>
+                        <video key={video} src={`heq-file://project/${video}`} controls />
+                        <DesktopShareToHeqLink videoPath={video} user={status.user} />
+                      </>
+                    ) : (
+                      <div className="empty-pane">
+                        <Icon d={ICONS.play} size={26} />
+                        <p>تظهر هنا المعاينة الحية لمواقع الويب وفيديوهات الموشن المصدّرة.</p>
+                      </div>
+                    )}
+                    {(site || video) && (
+                      <button className="reveal" onClick={() => window.heq.reveal((site || video).split('?')[0])}>
+                        فتح موقع الملف على الجهاز
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </section>
           )}
         </div>

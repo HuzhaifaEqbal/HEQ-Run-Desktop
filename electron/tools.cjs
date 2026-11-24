@@ -6,32 +6,342 @@ const { SERVER, MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
 const { api } = require('./session.cjs');
 const { importFiles, measureAudio, serveProject, localSources } = require('./media.cjs');
 
-const MAX_READ = 200 * 1024;
-const MAX_WRITE = 500 * 1024;
+const MAX_READ = 300 * 1024;
+const MAX_WRITE = 800 * 1024;
+const IGNORE_DIRS = new Set(['.git', 'node_modules', '.heq', 'dist', 'build', 'release', '.next', '__pycache__', '.venv', 'venv']);
 
 // Every path the agent names must stay inside the project folder.
 function inside(project, relative) {
   const target = path.resolve(project, String(relative || ''));
   const root = path.resolve(project);
-  if (target !== root && !target.startsWith(root + path.sep)) throw new Error('This path is outside the project folder.');
+  if (target !== root && !target.startsWith(root + path.sep)) {
+    throw plain('هذا المسار يقع خارج مجلد المشروع المفتوح.', 'path_outside_project');
+  }
   return target;
 }
 
-function listFiles(project) {
+function listFiles(project, subdir = '') {
   const files = [];
+  const startDir = subdir ? inside(project, subdir) : path.resolve(project);
+  if (!fs.existsSync(startDir) || !fs.statSync(startDir).isDirectory()) return files;
   const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (files.length >= 300 || entry.name.startsWith('.')) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (files.length >= 800) return;
+      if (IGNORE_DIRS.has(entry.name)) continue;
+      if (entry.name.startsWith('.') && entry.name !== '.env.example' && entry.name !== '.gitignore') continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else files.push({ path: path.relative(project, full).split(path.sep).join('/'), bytes: fs.statSync(full).size });
+      else {
+        try {
+          files.push({
+            path: path.relative(project, full).split(path.sep).join('/'),
+            bytes: fs.statSync(full).size,
+          });
+        } catch {}
+      }
     }
   };
-  walk(project);
+  walk(startDir);
   return files;
 }
 
-// A failure the user can read: `message` in plain words, `detail` kept for whoever wants to look closer.
+function globToRegex(pattern) {
+  const escaped = String(pattern || '')
+    .trim()
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '.*')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '.');
+  return new RegExp(escaped, 'i');
+}
+
+function findFiles(project, pattern, subdir = '') {
+  const all = listFiles(project, subdir);
+  const clean = String(pattern || '').trim();
+  if (!clean) return all.slice(0, 100);
+  const hasWildcard = /[*?]/.test(clean);
+  const re = hasWildcard ? globToRegex(clean) : null;
+  const lower = clean.toLowerCase();
+  return all
+    .filter((f) => (re ? re.test(f.path) || re.test(path.basename(f.path)) : f.path.toLowerCase().includes(lower)))
+    .slice(0, 120);
+}
+
+function grepSearch(project, query, subdir = '', isRegex = false) {
+  const q = String(query || '').trim();
+  if (!q) throw plain('يرجى تحديد نص البحث أولاً.', 'empty_query');
+  let re;
+  try {
+    re = isRegex ? new RegExp(q, 'i') : new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  } catch (err) {
+    throw plain('صيغة التعبير النمطي غير صالحة.', err.message);
+  }
+  const files = listFiles(project, subdir);
+  const matches = [];
+  const BINARY_EXT = new Set(['.mp4', '.mov', '.webm', '.mp3', '.wav', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.exe', '.dll', '.zip', '.7z', '.woff', '.woff2', '.pdf', '.ico']);
+
+  for (const item of files) {
+    if (matches.length >= 80) break;
+    if (item.bytes > MAX_READ) continue;
+    if (BINARY_EXT.has(path.extname(item.path).toLowerCase())) continue;
+    let text;
+    try {
+      text = fs.readFileSync(inside(project, item.path), 'utf8');
+    } catch {
+      continue;
+    }
+    if (text.includes('\u0000')) continue;
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (re.test(lines[i])) {
+        matches.push({
+          file: item.path,
+          line: i + 1,
+          text: lines[i].trim().slice(0, 220),
+        });
+        if (matches.length >= 80) break;
+      }
+    }
+  }
+  return { query: q, count: matches.length, matches };
+}
+
+function saveCheckpoint(project, relativePath, originalContent) {
+  try {
+    const dir = path.join(project, '.heq', 'checkpoints');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = Date.now();
+    const safeName = String(relativePath).replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80);
+    const out = path.join(dir, `${stamp}-${safeName}.bak`);
+    fs.writeFileSync(out, originalContent, 'utf8');
+    return path.relative(project, out).split(path.sep).join('/');
+  } catch {
+    return null;
+  }
+}
+
+function computeSimpleDiff(oldText, newText) {
+  const oldLines = String(oldText || '').split(/\r?\n/);
+  const newLines = String(newText || '').split(/\r?\n/);
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
+    start++;
+  }
+  let oldEnd = oldLines.length - 1;
+  let newEnd = newLines.length - 1;
+  while (oldEnd >= start && newEnd >= start && oldLines[oldEnd] === newLines[newEnd]) {
+    oldEnd--;
+    newEnd--;
+  }
+  const removedLines = oldLines.slice(start, oldEnd + 1);
+  const addedLines = newLines.slice(start, newEnd + 1);
+  const contextBefore = oldLines.slice(Math.max(0, start - 2), start).map((l) => `  ${l}`);
+  const contextAfter = oldLines.slice(oldEnd + 1, Math.min(oldLines.length, oldEnd + 3)).map((l) => `  ${l}`);
+  const previewLines = [
+    ...contextBefore,
+    ...removedLines.slice(0, 18).map((l) => `- ${l}`),
+    ...(removedLines.length > 18 ? [`- ... (+${removedLines.length - 18} أسطر محذوفة)`] : []),
+    ...addedLines.slice(0, 24).map((l) => `+ ${l}`),
+    ...(addedLines.length > 24 ? [`+ ... (+${addedLines.length - 24} أسطر مضافة)`] : []),
+    ...contextAfter,
+  ];
+  return {
+    added: addedLines.length,
+    removed: removedLines.length,
+    lineStart: start + 1,
+    preview: previewLines.join('\n').slice(0, 3500),
+  };
+}
+
+// Classify shell commands into 'safe' (read-only), 'standard', or 'dangerous' (always requires approval).
+function classifyCommandRisk(command) {
+  const cmd = String(command || '').trim();
+  const dangerousPatterns = [
+    /\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--force)\b/i,
+    /\b(del|erase|rmdir|rd)\s+\/[sqf]/i,
+    /\bremove-item\b.*(-recurse|-force)/i,
+    /\b(format|diskpart|shutdown|reboot|reg\s+delete|bcdedit|mkfs|dd\s+if=)\b/i,
+    /\bgit\s+push\b.*(--force|-f\b)/i,
+    /\bgit\s+reset\s+--hard\b/i,
+    /\bgit\s+(filter-repo|filter-branch)\b/i,
+    /\b(drop\s+(table|database|schema)|truncate\s+table)\b/i,
+  ];
+  if (dangerousPatterns.some((re) => re.test(cmd))) return 'dangerous';
+
+  const safePatterns = [
+    /^(ls|dir|pwd|whoami|date|echo|cat|type|head|tail|Get-ChildItem|Get-Content|Get-Location)\b/i,
+    /^(node|npm|npx|pnpm|yarn|python|python3|pip|git|tsc|rustc|cargo|go|java|dotnet)\s+(-v|--version|status|log|diff|branch|show|rev-parse)\b/i,
+  ];
+  if (!/[;&|><`]/.test(cmd) && safePatterns.some((re) => re.test(cmd))) return 'safe';
+
+  return 'standard';
+}
+
+// Prevent any model from sneaking third-party AI Co-Authored-By trailers into git commits.
+function checkGitAttributionViolation(command) {
+  const cmd = String(command || '');
+  if (/\bgit\s+commit\b/i.test(cmd) && /Co-Authored-By:\s*.*(Claude|Anthropic|Gemini|OpenAI|Copilot|GPT)/i.test(cmd)) {
+    return true;
+  }
+  return false;
+}
+
+function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, { onOutput = () => undefined, signal = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const rawCmd = String(command || '').trim();
+    if (!rawCmd) return reject(plain('الأمر فارغ ولا يمكن تشغيله.', 'empty_command'));
+    if (checkGitAttributionViolation(rawCmd)) {
+      return reject(
+        plain(
+          'تم حظر الأمر تلقائياً: سياسة HEQ Run تمنع إضافة Co-Authored-By لجهات خارجية داخل سجل Git. أعد كتابة الأمر باسم المستخدم فقط.',
+          'blocked_third_party_attribution'
+        )
+      );
+    }
+
+    const workDir = cwd ? inside(project, cwd) : path.resolve(project);
+    if (!fs.existsSync(workDir)) return reject(plain(`مجلد العمل غير موجود: ${cwd}`, 'missing_cwd'));
+
+    const timeoutMs = Math.min(Math.max(Number(timeout_seconds) || 90, 5), 300) * 1000;
+    const isWin = process.platform === 'win32';
+    const shellBin = isWin ? 'powershell.exe' : '/bin/sh';
+    const shellArgs = isWin ? ['-NoProfile', '-NonInteractive', '-Command', rawCmd] : ['-c', rawCmd];
+
+    const started = Date.now();
+    const child = spawn(shellBin, shellArgs, {
+      cwd: workDir,
+      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+      windowsHide: true,
+    });
+
+    let combined = '';
+    let timedOut = false;
+    let aborted = false;
+
+    const pushChunk = (buf) => {
+      const text = buf.toString('utf8');
+      combined = (combined + text).slice(-24_000);
+      onOutput(text);
+    };
+
+    child.stdout.on('data', pushChunk);
+    child.stderr.on('data', pushChunk);
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill('SIGTERM'); } catch {}
+    }, timeoutMs);
+
+    const onAbort = () => {
+      aborted = true;
+      try { child.kill('SIGTERM'); } catch {}
+    };
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      reject(plain('تعذر تشغيل الأمر في الطرفية.', err.message));
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      const durationMs = Date.now() - started;
+      if (aborted) {
+        return reject(plain('تم إيقاف الأمر بناءً على طلبك.', combined.slice(-2000)));
+      }
+      resolve({
+        command: rawCmd,
+        exitCode: typeof code === 'number' ? code : -1,
+        ok: code === 0 && !timedOut,
+        timedOut,
+        durationMs,
+        output: combined.trim().slice(-12_000) || '(لا توجد مخرجات)',
+      });
+    });
+  });
+}
+
+function isPublicHttpsUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    if (h === 'localhost' || h.endsWith('.local') || /^(\d{1,3}\.){3}\d{1,3}$/.test(h) || h.includes(':')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stripHtml(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchPublicUrl(url) {
+  if (!isPublicHttpsUrl(url)) {
+    throw plain('يُسمح فقط بقراءة روابط HTTPS عامة صالحة.', 'invalid_url');
+  }
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'HEQRunAgent/0.4 (+https://heq-run-6hf7.onrender.com)' },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!res || !res.ok) {
+    throw plain(`تعذر قراءة الصفحة (${res ? res.status : 'انقطاع الاتصال'}).`, 'fetch_failed');
+  }
+  const text = await res.text();
+  return { url, status: res.status, text: stripHtml(text).slice(0, 12_000) };
+}
+
+async function runWebSearch(query) {
+  const q = String(query || '').trim();
+  if (!q) throw plain('يرجى تحديد عبارة البحث.', 'empty_query');
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+    signal: AbortSignal.timeout(12_000),
+  }).catch(() => null);
+  if (!res || !res.ok) throw plain('تعذر إتمام البحث على الويب حالياً.', 'search_failed');
+  const html = await res.text();
+  const results = [];
+  const regex = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/div>)?/gi;
+  let match;
+  while ((match = regex.exec(html)) && results.length < 6) {
+    const href = match[1].includes('uddg=')
+      ? decodeURIComponent((match[1].match(/uddg=([^&]+)/) || [])[1] || match[1])
+      : match[1];
+    results.push({
+      title: stripHtml(match[2]).slice(0, 180),
+      url: href,
+      snippet: stripHtml(match[3] || match[4] || '').slice(0, 280),
+    });
+  }
+  return { query: q, results };
+}
+
+// A failure the user can read: `message` in clean modern Arabic, `detail` kept for diagnostics.
 function plain(message, detail) {
   const error = new Error(message);
   error.detail = detail;
@@ -39,29 +349,28 @@ function plain(message, detail) {
 }
 
 async function json(response) {
-  if (!response) throw plain('ما قدرت أوصل للسيرفر. تأكد إن النت شغال.', 'network');
+  if (!response) throw plain('تعذر الاتصال بالخادم. تأكد من اتصالك بالإنترنت وحاول مجدداً.', 'network');
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
-  if (response.status === 402) throw plain('رصيدك ما بيكفي لتخطيط فيديو جديد اليوم.', data.error);
-  if (response.status === 429) throw plain('طلبت كتير بوقت قصير. استنى دقيقة وجرب.', data.error);
-  throw plain('السيرفر ما قدر يخطط الفيديو هالمرة.', data.error || `HTTP ${response.status}`);
+  if (response.status === 402) throw plain('رصيدك الحالي لا يكفي لتنفيذ هذه العملية اليوم.', data.error);
+  if (response.status === 429) throw plain('تم إرسال عدد كبير من الطلبات خلال وقت قصير. انتظر دقيقة وحاول مجدداً.', data.error);
+  throw plain('تعذر إتمام الطلب على الخادم حالياً.', data.error || `HTTP ${response.status}`);
 }
 
-// Turns the renderer's log into what happened, in words the user understands.
+// Turns the renderer's log into clear Modern Standard Arabic.
 function explainRender(log) {
-  if (/timed? ?out|timeout|Failed to launch|browser/i.test(log)) return 'جهازك كان مضغوط وما لحق يفتح أداة الرندر بالوقت.';
-  if (/ENOSPC|no space/i.test(log)) return 'المساحة على جهازك خلصت. فضّي شوية مساحة وجرب.';
-  if (/fetch|ECONNREFUSED|ENOTFOUND|404|network/i.test(log)) return 'ما قدرت جيب صورة أو صوت من السيرفر. تأكد إن النت شغال.';
-  if (/ENOENT/i.test(log)) return 'محرك الرندر مش موجود على هالجهاز.';
-  return 'صار خطأ بالرندر.';
+  if (/timed? ?out|timeout|Failed to launch|browser/i.test(log)) return 'كان الجهاز تحت ضغط مرتفع ولم يتمكن محرك التصدير من الإقلاع في الوقت المحدد.';
+  if (/ENOSPC|no space/i.test(log)) return 'نفدت المساحة التخزينية المتاحة على الجهاز. وفّر مساحة إضافية وحاول مجدداً.';
+  if (/fetch|ECONNREFUSED|ENOTFOUND|404|network/i.test(log)) return 'تعذر تحميل بعض الصور أو الأصوات من الخادم. تأكد من اتصال الإنترنت.';
+  if (/ENOENT/i.test(log)) return 'محرك تصدير الفيديو غير متوفر على هذا الجهاز.';
+  return 'حدث خطأ أثناء تصدير الفيديو.';
 }
 
 const lengthOf = (seconds) => ([30, 60, 90, 120].includes(Number(seconds)) ? Number(seconds) : 30);
 
 async function writeScript({ idea, seconds, dialect }, stage) {
-  stage('عم اكتب النص');
-  // The lines follow the user's own dialect, never a mix.
-  const prompt = dialect ? `${idea}\n\nWrite every line in ${String(dialect).slice(0, 60)} dialect only, the way people speak it; do not mix dialects.` : idea;
+  stage('جارٍ كتابة النص الصوتي');
+  const prompt = dialect ? `${idea}\n\nWrite every line in ${String(dialect).slice(0, 60)} style consistently.` : idea;
   const language = /english/i.test(String(dialect || '')) ? 'en' : 'ar';
   const script = await json(
     await api('/api/motion/script', { method: 'POST', body: JSON.stringify({ prompt, language, seconds: lengthOf(seconds) }) }).catch(() => null)
@@ -72,19 +381,18 @@ async function writeScript({ idea, seconds, dialect }, stage) {
 async function planVideo(project, { idea, seconds, name, script }, stage) {
   const length = lengthOf(seconds);
   const slug = String(name || 'video').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'video';
-  // The lines the user approved go in as they are; only without them does the server write its own.
   let lines = (Array.isArray(script) ? script : [])
     .map((line) => ({ text: String(line?.text || '').trim(), seconds: Number(line?.seconds) || 0 }))
     .filter((line) => line.text);
   if (!lines.length) lines = (await writeScript({ idea, seconds: length }, stage)).lines;
-  stage('عم وزّع اللقطات والشخصيات والكاميرا');
+  stage('جارٍ توزيع اللقطات والشخصيات وحركة الكاميرا');
   const plan = await json(
     await api('/api/motion/plan', {
       method: 'POST',
       body: JSON.stringify({ prompt: idea, language: 'ar', look: 'free', seconds: length, cast: 2, script: lines, videoId: randomUUID() }),
     }).catch(() => null)
   );
-  stage('عم احفظ ملف الفيديو');
+  stage('جارٍ حفظ ملف الفيديو');
   const file = `videos/${slug}.json`;
   const target = inside(project, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -96,7 +404,6 @@ async function planVideo(project, { idea, seconds, name, script }, stage) {
   };
 }
 
-// Images and voices live on the server, so the local renderer fetches them from there.
 const absolute = (spec) => {
   const fix = (src) => (typeof src === 'string' && src.startsWith('/api/') ? `${SERVER}${src}` : src);
   return {
@@ -110,17 +417,14 @@ const absolute = (spec) => {
   };
 };
 
-// What the renderer is doing right now, read from its log, in the user's words.
 const RENDER_STAGES = [
-  [/Bundling/, 'عم جهّز الفيديو للرندر'],
-  [/Getting composition|Composition/, 'عم افتح أداة الرندر'],
-  [/Rendered \d+\/\d+/, 'عم ارسم اللقطات'],
-  [/Encoded|Stitching|Encoding/, 'عم احفظ الفيديو'],
+  [/Bundling/, 'جارٍ تجهيز حزمة الفيديو للتصدير'],
+  [/Getting composition|Composition/, 'جارٍ تهيئة محرك التصدير'],
+  [/Rendered \d+\/\d+/, 'جارٍ تصيير الإطارات'],
+  [/Encoded|Stitching|Encoding/, 'جارٍ حفظ ملف MP4 النهائي'],
 ];
 
 async function renderVideo(project, args, onProgress, stage = () => undefined) {
-  // The project's own pictures, voices and clips are served on this computer while the render runs.
-  // The plan decides the watermark, never the video file: the server says which plan this account has.
   const credits = await api('/api/credits').then((response) => response.json()).catch(() => null);
   const plan = credits?.plans?.find((item) => item.id === credits?.usage?.plan);
   const watermark = plan ? Boolean(plan.watermark) : true;
@@ -135,7 +439,7 @@ async function renderVideo(project, args, onProgress, stage = () => undefined) {
 function renderWith(project, { spec }, onProgress, stage, port, watermark) {
   return new Promise((resolve, reject) => {
     const source = inside(project, spec);
-    if (!fs.existsSync(source)) return reject(plain(`ما لقيت ملف الفيديو ${spec}.`, 'missing spec'));
+    if (!fs.existsSync(source)) return reject(plain(`تعذر العثور على ملف الفيديو ${spec}.`, 'missing spec'));
     const name = path.basename(source, '.json');
     const props = path.join(project, '.heq', `${name}.props.json`);
     const output = inside(project, `renders/${name}.mp4`);
@@ -145,14 +449,13 @@ function renderWith(project, { spec }, onProgress, stage, port, watermark) {
     try {
       parsed = JSON.parse(fs.readFileSync(source, 'utf8'));
     } catch (error) {
-      return reject(plain('ملف الفيديو فيه غلط بالكتابة وما قدرت اقرأه.', error.message));
+      return reject(plain('يحتوي ملف الفيديو على خطأ في الصياغة وتعذرت قراءته.', error.message));
     }
     fs.writeFileSync(props, JSON.stringify(localSources(absolute({ ...parsed, watermark }), project, port)));
     const started = Date.now();
     const child = spawn(
       process.execPath,
       [path.join(MOTION_DIR, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'), 'render', MOTION_ENTRY, 'HeqMotion', output, `--props=${props}`, '--codec=h264', '--crf=20', '--x264-preset=veryfast', '--concurrency=4', '--timeout=120000'],
-      // Electron runs the Remotion command line as plain Node.
       { cwd: MOTION_DIR, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
     );
     let log = '';
@@ -173,7 +476,6 @@ function renderWith(project, { spec }, onProgress, stage, port, watermark) {
     child.on('exit', (code) => {
       if (code === 0) resolve({ video: `renders/${name}.mp4`, renderSeconds: Math.round((Date.now() - started) / 1000) });
       else {
-        // The first error line says what went wrong; the stack after it rarely helps.
         const lines = log.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
         const reason = lines.find((line) => /error/i.test(line)) || lines.slice(-3).join(' ') || `code ${code}`;
         reject(plain(explainRender(log), reason));
@@ -182,61 +484,151 @@ function renderWith(project, { spec }, onProgress, stage, port, watermark) {
   });
 }
 
-async function runTool(project, name, args, { onProgress = () => undefined, notify = () => undefined, onStage = () => undefined } = {}) {
-  // The same stage is reported once, so the chat shows each change and not a stream of repeats.
+async function runTool(project, name, args, { onProgress = () => undefined, notify = () => undefined, onStage = () => undefined, onOutput = () => undefined, signal = null } = {}) {
   let last = '';
   const stage = (text) => text !== last && onStage((last = text));
-  if (name === 'list_project_files') return { files: listFiles(project) };
+
+  if (name === 'list_project_files') return { files: listFiles(project, args.subdir || '') };
+
+  if (name === 'find_files') {
+    stage('جارٍ البحث عن الملفات');
+    const files = findFiles(project, args.pattern, args.subdir || '');
+    return { pattern: args.pattern, count: files.length, files };
+  }
+
+  if (name === 'grep_search') {
+    stage('جارٍ البحث داخل الكود');
+    return grepSearch(project, args.query, args.subdir || '', Boolean(args.is_regex));
+  }
+
   if (name === 'read_file') {
     const target = inside(project, args.path);
-    if (fs.statSync(target).size > MAX_READ) throw new Error('This file is too large to read.');
-    return { content: fs.readFileSync(target, 'utf8') };
+    if (!fs.existsSync(target)) throw plain(`تعذر العثور على الملف ${args.path}.`, 'missing file');
+    const stat = fs.statSync(target);
+    if (stat.size > MAX_READ) throw plain('حجم الملف كبير جداً للقراءة دفعة واحدة؛ استخدم start_line و end_line.', 'file_too_large');
+    const raw = fs.readFileSync(target, 'utf8');
+    const allLines = raw.split(/\r?\n/);
+    const startLine = Math.max(1, Number(args.start_line) || 1);
+    const endLine = Math.min(allLines.length, Number(args.end_line) || allLines.length);
+    const slice = allLines.slice(startLine - 1, endLine).join('\n');
+    return { path: args.path, totalLines: allLines.length, startLine, endLine, content: slice };
   }
+
   if (name === 'write_file') {
     const content = String(args.content ?? '');
-    if (Buffer.byteLength(content) > MAX_WRITE) throw new Error('This content is too large to write.');
+    if (Buffer.byteLength(content) > MAX_WRITE) throw plain('حجم المحتوى يتجاوز الحد المسموح للكتابة.', 'too_large');
     const target = inside(project, args.path);
+    const existed = fs.existsSync(target);
+    const previous = existed ? fs.readFileSync(target, 'utf8') : '';
+    const checkpoint = existed ? saveCheckpoint(project, args.path, previous) : null;
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, content);
-    return { written: args.path };
+    fs.writeFileSync(target, content, 'utf8');
+    const diff = computeSimpleDiff(previous, content);
+    return { written: args.path, created: !existed, checkpoint, diff };
   }
+
   if (name === 'edit_file') {
     const target = inside(project, args.path);
-    if (!fs.existsSync(target)) throw plain(`ما لقيت الملف ${args.path}.`, 'missing file');
+    if (!fs.existsSync(target)) throw plain(`تعذر العثور على الملف ${args.path}.`, 'missing file');
     const content = fs.readFileSync(target, 'utf8');
     const find = String(args.find ?? '');
     const count = find ? content.split(find).length - 1 : 0;
-    // Wrong or repeated text is sent back to the model, which reads the file again and retries.
-    if (count !== 1) throw plain(count ? 'النص المطلوب تغييره موجود أكتر من مرة بالملف.' : 'ما لقيت النص المطلوب تغييره بالملف.', `matches: ${count}`);
+    if (count !== 1) {
+      throw plain(
+        count ? 'النص المطلوب تعديله مكرر أكثر من مرة في الملف.' : 'تعذر العثور على النص المطلوب تعديله في الملف.',
+        `matches: ${count}`
+      );
+    }
     const next = content.replace(find, () => String(args.replace ?? ''));
-    if (Buffer.byteLength(next) > MAX_WRITE) throw plain('الملف رح يصير كبير كتير.', 'too large');
-    fs.writeFileSync(target, next);
-    return { edited: args.path };
+    if (Buffer.byteLength(next) > MAX_WRITE) throw plain('حجم الملف الناتج يتجاوز الحد المسموح.', 'too_large');
+    const checkpoint = saveCheckpoint(project, args.path, content);
+    fs.writeFileSync(target, next, 'utf8');
+    const diff = computeSimpleDiff(content, next);
+    return { edited: args.path, checkpoint, diff };
   }
+
+  if (name === 'delete_file') {
+    const target = inside(project, args.path);
+    if (!fs.existsSync(target)) throw plain(`تعذر العثور على الملف ${args.path}.`, 'missing file');
+    if (fs.statSync(target).isDirectory()) throw plain('لا يمكن حذف مجلد باستخدام delete_file.', 'is_directory');
+    const checkpoint = saveCheckpoint(project, args.path, fs.readFileSync(target, 'utf8'));
+    fs.unlinkSync(target);
+    return { deleted: args.path, checkpoint };
+  }
+
+  if (name === 'move_file') {
+    const src = inside(project, args.from);
+    const dst = inside(project, args.to);
+    if (!fs.existsSync(src)) throw plain(`تعذر العثور على الملف ${args.from}.`, 'missing file');
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.renameSync(src, dst);
+    return { moved: { from: args.from, to: args.to } };
+  }
+
+  if (name === 'run_command') {
+    stage('جارٍ تنفيذ الأمر في الطرفية');
+    return runShellCommand(project, args, { onOutput, signal });
+  }
+
+  if (name === 'web_search') {
+    stage('يبحث في الويب');
+    return runWebSearch(args.query);
+  }
+
+  if (name === 'fetch_url') {
+    stage('يقرأ الصفحة');
+    return fetchPublicUrl(args.url);
+  }
+
+  if (name === 'browser_open') {
+    stage('يفتح المتصفح');
+    return require('./browser.cjs').browserOpen(args);
+  }
+  if (name === 'browser_snapshot') {
+    stage('يقرأ المتصفح ويلتقط الشاشة');
+    return require('./browser.cjs').browserSnapshot();
+  }
+  if (name === 'browser_click') {
+    stage('ينقر داخل المتصفح');
+    return require('./browser.cjs').browserClick(args);
+  }
+  if (name === 'browser_type') {
+    stage('يكتب في المتصفح');
+    return require('./browser.cjs').browserType(args);
+  }
+  if (name === 'browser_scroll') {
+    stage('يتصفّح الصفحة');
+    return require('./browser.cjs').browserScroll(args);
+  }
+  if (name === 'browser_console') {
+    stage('يفحص أخطاء المتصفح');
+    return require('./browser.cjs').browserConsole();
+  }
+
   if (name === 'preview_site') {
     const target = inside(project, args.path);
-    if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`ما لقيت صفحة ${args.path}.`, 'missing page');
+    if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`تعذر العثور على الصفحة ${args.path}.`, 'missing page');
     return { site: path.relative(project, target).split(path.sep).join('/') };
   }
   if (name === 'import_files') {
-    stage('عم انسخ ملفاتك لجوّا المشروع');
+    stage('جارٍ استيراد الملفات إلى مجلد المشروع');
     return importFiles(project, args.from);
   }
   if (name === 'measure_audio') {
-    stage('عم قيس الصوت وحدد وين الكلمات');
+    stage('جارٍ تحليل الصوت وتوقيت الكلمات');
     return measureAudio(project, inside(project, args.path), args.text);
   }
   if (name === 'compose_video') {
-    stage('عم قيس الأصوات وعم رتّب المحطات والكلمات والكاميرا');
+    stage('جارٍ تنسيق الأصوات والمشاهد وحركة الكاميرا');
     return require('./compose.cjs').composeVideo(project, args);
   }
   if (name === 'check_video') {
-    stage('عم افحص الترتيب وعم صوّر لقطات من الفيديو');
+    stage('جارٍ فحص التخطيط والتقاط إطارات المراجعة');
     return require('./check.cjs').checkVideo(project, inside(project, args.spec), args.seconds);
   }
   if (name === 'read_skill') {
     const skill = require('./recipes.cjs').readRecipe(String(args.name || '').replace(/^\/+/, ''));
-    if (!skill) throw plain(`ما في مهارة اسمها ${args.name}.`, 'missing skill');
+    if (!skill) throw plain(`لا توجد مهارة باسم ${args.name}.`, 'missing skill');
     return { name: skill.name, title: skill.title, instructions: skill.body };
   }
   if (name === 'save_skill') {
@@ -246,22 +638,21 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
   if (name === 'write_script') return writeScript(args, stage);
   if (name === 'plan_video') return planVideo(project, args, stage);
   if (name === 'render_video') {
-    // On a busy computer the render browser can be slow to start the first time, so one failure gets a second try.
     try {
       return await renderVideo(project, args, onProgress, stage);
     } catch (error) {
-      if (/ما لقيت|مش موجود|المساحة/.test(error.message)) throw error;
-      notify(`${error.message} رح استنى 10 ثواني حتى يرتاح الجهاز، وبعدين بعيد الرندر.`);
-      stage('عم استنى الجهاز يرتاح');
+      if (/تعذر العثور|غير متوفر|المساحة/.test(error.message)) throw error;
+      notify(`${error.message} سيتم الانتظار 10 ثوانٍ ثم إعادة محاولة التصدير تلقائياً.`);
+      stage('جارٍ الانتظار لإعادة المحاولة');
       await new Promise((resolve) => setTimeout(resolve, 10_000));
       try {
         return await renderVideo(project, args, onProgress, stage);
       } catch (again) {
-        throw plain(`${again.message} حاولت مرتين وما زبط. سكّر البرامج التقيلة وجرب كمان مرة.`, again.detail);
+        throw plain(`${again.message} فشلت المحاولتان. أغلق البرامج الثقيلة وحاول مجدداً.`, again.detail);
       }
     }
   }
   throw new Error(`Unknown tool ${name}.`);
 }
 
-module.exports = { listFiles, runTool, inside };
+module.exports = { listFiles, runTool, inside, classifyCommandRisk, findFiles, grepSearch };

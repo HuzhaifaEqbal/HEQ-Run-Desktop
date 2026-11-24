@@ -9,6 +9,7 @@ const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
 const { inside, listFiles } = require('./tools.cjs');
 const { runAgent } = require('./agent.cjs');
+const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow } = require('./browser.cjs');
 const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
 const { deleteRecipe, listRecipes, readRecipe, saveRecipe, userFolder } = require('./recipes.cjs');
 
@@ -24,9 +25,17 @@ let history = [];
 // Each conversation has its own id, so the server can hold it to the plan's token limit.
 let session = randomUUID();
 const pendingPublishConfirmations = new Map();
+const pendingCommandConfirmations = new Map();
+let activeAbortController = null;
 const clearPendingPublishes = () => {
   for (const [, resolve] of pendingPublishConfirmations) resolve({ action: 'cancel' });
   pendingPublishConfirmations.clear();
+  for (const [, resolve] of pendingCommandConfirmations) resolve({ action: 'deny' });
+  pendingCommandConfirmations.clear();
+  if (activeAbortController) {
+    try { activeAbortController.abort(); } catch {}
+    activeAbortController = null;
+  }
 };
 const newConversation = () => {
   clearPendingPublishes();
@@ -129,6 +138,10 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadToken();
+  setBrowserStateListener((payload) => send('browser:state', payload));
+  ipcMain.handle('browser:open', (event, url) => browserOpen({ url }).then((r) => ({ ok: true, url: r.url, title: r.title })).catch((e) => ({ ok: false, error: e?.message || 'تعذر فتح الرابط' })));
+  ipcMain.handle('browser:show', () => showBrowserWindow());
+  ipcMain.handle('browser:close', () => closeBrowserWindow());
   protocol.handle('heq-file', (request) => {
     try {
       const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
@@ -243,6 +256,72 @@ app.whenReady().then(() => {
     return projectState();
   });
   ipcMain.handle('project:reveal', (event, relative) => shell.showItemInFolder(inside(project, relative)));
+  ipcMain.handle('project:readFile', (event, relative) => {
+    try {
+      const target = inside(project, relative);
+      if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) return { ok: false, error: 'الملف غير موجود' };
+      if (fs.statSync(target).size > 300 * 1024) return { ok: false, error: 'حجم الملف كبير للعرض المباشر' };
+      return { ok: true, path: relative, content: fs.readFileSync(target, 'utf8') };
+    } catch (error) {
+      return { ok: false, error: error?.message || 'تعذرت قراءة الملف' };
+    }
+  });
+  ipcMain.handle('project:pickAttachments', async () => {
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'إرفاق صور أو ملفات للمحادثة',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'الصور والملفات', extensions: ['png', 'jpg', 'jpeg', 'webp', 'txt', 'md', 'json', 'js', 'ts', 'tsx', 'jsx', 'css', 'html', 'py', 'sql', 'yml', 'yaml', 'csv', 'log', 'mp3', 'wav', 'mp4'] },
+        { name: 'جميع الملفات', extensions: ['*'] },
+      ],
+    });
+    if (picked.canceled || !picked.filePaths?.length) return [];
+    const IMAGE_MIMES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+    const TEXT_EXTS = new Set(['.txt', '.md', '.json', '.js', '.cjs', '.mjs', '.ts', '.tsx', '.jsx', '.css', '.scss', '.html', '.htm', '.py', '.sql', '.yml', '.yaml', '.csv', '.log', '.env', '.sh', '.ps1']);
+    const items = [];
+    for (const fullPath of picked.filePaths.slice(0, 6)) {
+      try {
+        const stat = fs.statSync(fullPath);
+        const name = path.basename(fullPath);
+        const ext = path.extname(name).toLowerCase();
+        if (IMAGE_MIMES[ext] && stat.size <= 1_400_000) {
+          const base64 = fs.readFileSync(fullPath).toString('base64');
+          items.push({
+            id: randomUUID(),
+            kind: 'image',
+            name,
+            size: stat.size,
+            mimeType: IMAGE_MIMES[ext],
+            dataBase64: base64,
+            previewUrl: `data:${IMAGE_MIMES[ext]};base64,${base64}`,
+          });
+        } else if (TEXT_EXTS.has(ext) && stat.size <= 120_000) {
+          items.push({
+            id: randomUUID(),
+            kind: 'file',
+            name,
+            size: stat.size,
+            path: fullPath,
+            textContent: fs.readFileSync(fullPath, 'utf8').slice(0, 24_000),
+          });
+        } else {
+          // Copy binary/media attachment into project/assets/uploads so agent tools can use it locally
+          const uploadDir = path.join(project, 'assets', 'uploads');
+          fs.mkdirSync(uploadDir, { recursive: true });
+          const dst = path.join(uploadDir, name);
+          fs.copyFileSync(fullPath, dst);
+          items.push({
+            id: randomUUID(),
+            kind: 'file',
+            name,
+            size: stat.size,
+            projectPath: path.relative(project, dst).split(path.sep).join('/'),
+          });
+        }
+      } catch {}
+    }
+    return items;
+  });
   // A finished website opens in the user's own browser; only pages, never programs.
   ipcMain.handle('project:openPage', (event, relative) => (/\.html?$/i.test(relative) ? shell.openPath(inside(project, relative)) : null));
 
@@ -405,7 +484,27 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.handle('recipes:folder', () => shell.openPath(userFolder()));
+  ipcMain.handle('agent:confirmCommand', async (event, id, decision = {}) => {
+    const resolver = pendingCommandConfirmations.get(id);
+    if (!resolver) return { ok: false, error: 'انتهت صلاحية طلب الموافقة' };
+    pendingCommandConfirmations.delete(id);
+    resolver(decision);
+    return { ok: true };
+  });
+
+  ipcMain.handle('agent:abort', async () => {
+    for (const [, resolve] of pendingCommandConfirmations) resolve({ action: 'deny' });
+    pendingCommandConfirmations.clear();
+    if (activeAbortController) {
+      try { activeAbortController.abort(); } catch {}
+      activeAbortController = null;
+    }
+    return { ok: true };
+  });
+
   ipcMain.handle('agent:send', async (event, text, model, choice = {}) => {
+    const controller = new AbortController();
+    activeAbortController = controller;
     try {
       const confirmPublish = (draft, projectDir) =>
         new Promise((resolve) => {
@@ -430,7 +529,7 @@ app.whenReady().then(() => {
                 draft.idempotency_key = randomUUID();
                 if (typeof decision.content === 'string') draft.content = decision.content;
                 registerHandler();
-                send('agent:event', { type: 'publish_rejected', id: draft.id, error: res.error || 'تم رفض المحتوى، عدّله وحاول مجدداً.' });
+                send('agent:event', { type: 'publish_rejected', id: draft.id, error: res.error || 'تم رفض المحتوى، يمكنك تعديله وإعادة المحاولة.' });
                 return;
               }
               send('agent:event', { type: 'publish_result', id: draft.id, result: res });
@@ -441,18 +540,36 @@ app.whenReady().then(() => {
           send('agent:event', { type: 'confirm_publish', draft });
         });
 
+      const confirmCommand = (req) =>
+        new Promise((resolve) => {
+          pendingCommandConfirmations.set(req.id, (decision) => {
+            send('agent:event', { type: 'command_resolved', id: req.id, decision });
+            resolve(decision);
+          });
+          send('agent:event', { type: 'confirm_command', request: req });
+        });
+
+      const allowedModels = new Set(['auto', 'pro', 'hybrid', 'lite', 'ultra']);
+      const allowedModes = new Set(['plan', 'ask', 'auto']);
+      const allowedTones = new Set(['auto', 'msa', 'dialect']);
       const options = {
-        model: model === 'ultra' ? 'ultra' : 'lite',
+        model: allowedModels.has(model) ? model : 'auto',
         session,
-        mode: choice.mode === 'auto' ? 'auto' : 'ask',
+        mode: allowedModes.has(choice.mode) ? choice.mode : 'ask',
+        tone: allowedTones.has(choice.tone) ? choice.tone : 'auto',
         recipe: choice.recipe ? readRecipe(choice.recipe) : null,
+        attachments: Array.isArray(choice.attachments) ? choice.attachments.slice(0, 6) : [],
         skills: listRecipes(),
         confirmPublish,
+        confirmCommand,
+        signal: controller.signal,
       };
-      await runAgent(history, String(text).slice(0, 8000), project, options, (payload) => send('agent:event', payload));
+      await runAgent(history, String(text).slice(0, 12000), project, options, (payload) => send('agent:event', payload));
       send('agent:event', { type: 'done', project: projectState() });
     } catch (error) {
       send('agent:event', { type: 'error', error: error.message, project: projectState() });
+    } finally {
+      if (activeAbortController === controller) activeAbortController = null;
     }
   });
   ipcMain.handle('agent:reset', newConversation);

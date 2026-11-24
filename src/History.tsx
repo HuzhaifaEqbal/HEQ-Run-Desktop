@@ -6,7 +6,6 @@ type Recent = { dir: string; name: string; opened: number };
 const when = (time: number) =>
   new Date(time).toLocaleString('ar', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-// Past conversations of the open project, and the projects opened before. Written straight on the page.
 export function History({ projectName, projectDir, onOpenChat, onOpenProject }: { projectName: string; projectDir: string; onOpenChat: (id: string) => void; onOpenProject: (dir: string) => void }) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -32,24 +31,24 @@ export function History({ projectName, projectDir, onOpenChat, onOpenProject }: 
       <section className="account-block">
         <div>
           <h2 className="section-title">محادثات «{projectName}»</h2>
-          <p className="muted small">كل محادثة بتنحفظ جوّا مجلد مشروعها، وبتكمل منها من وين وقفت.</p>
+          <p className="muted small">تُحفظ كل محادثة داخل مجلد مشروعها، ويمكنك متابعتها من النقطة التي توقفت عندها.</p>
         </div>
         <div className="skill-list">
-          {!chats.length && <p className="muted small">ما في محادثات محفوظة بهالمشروع لسا.</p>}
+          {!chats.length && <p className="muted small">لا توجد محادثات محفوظة في هذا المشروع بعد.</p>}
           {chats.map((chat) => (
             <div key={chat.id} className="skill-row">
               <button className="history-open" onClick={() => onOpenChat(chat.id)}>
                 <span className="history-title">{chat.title}</span>
                 <span className="muted small">
-                  {when(chat.updated)} · {chat.count} رسالة منك
+                  {when(chat.updated)} · {chat.count} رسالة
                 </span>
               </button>
               <div className="skill-actions">
                 <button className="link" onClick={() => onOpenChat(chat.id)}>
-                  كمّل
+                  متابعة
                 </button>
                 <button className="link danger-text" onClick={() => remove(chat.id)} onBlur={() => setConfirm('')}>
-                  {confirm === chat.id ? 'متأكد؟ اكبس كمان مرة' : 'حذف'}
+                  {confirm === chat.id ? 'تأكيد الحذف؟' : 'حذف'}
                 </button>
               </div>
             </div>
@@ -58,20 +57,20 @@ export function History({ projectName, projectDir, onOpenChat, onOpenProject }: 
       </section>
 
       <section className="account-block">
-        <h2 className="section-title">المشاريع</h2>
+        <h2 className="section-title">المشاريع الأخيرة</h2>
         <div className="skill-list">
           {recent.map((item) => (
             <div key={item.dir} className="skill-row">
               <button className="history-open" onClick={() => onOpenProject(item.dir)} disabled={item.dir === projectDir}>
                 <span className="history-title">
-                  {item.name} {item.dir === projectDir && <span className="tag">مفتوح هلق</span>}
+                  {item.name} {item.dir === projectDir && <span className="tag">مفتوح حالياً</span>}
                 </span>
                 <span className="muted small history-path">{item.dir}</span>
               </button>
               {item.dir !== projectDir && (
                 <div className="skill-actions">
                   <button className="link" onClick={() => onOpenProject(item.dir)}>
-                    افتح
+                    فتح
                   </button>
                 </div>
               )}

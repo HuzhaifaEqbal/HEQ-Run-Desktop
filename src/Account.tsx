@@ -19,6 +19,9 @@ type HeqUser = {
   heq_link_settings_url?: string;
 };
 
+export type TonePreference = 'auto' | 'msa' | 'dialect';
+export type DefaultAgentMode = 'plan' | 'ask' | 'auto';
+
 function buildHeqLinkSettingsUrl(rawUrl?: string, heqId?: string | null) {
   const base = (rawUrl || 'https://hajen-app.onrender.com/settings').trim();
   const cleanId = heqId ? String(heqId).trim() : '';
@@ -39,6 +42,10 @@ type Props = {
   server?: string;
   appVersion?: string;
   planName: string;
+  tone: TonePreference;
+  onToneChange: (tone: TonePreference) => void;
+  defaultMode: DefaultAgentMode;
+  onDefaultModeChange: (mode: DefaultAgentMode) => void;
   onPlans: () => void;
   onSignOut: () => void;
   onSwitchAccount: () => void;
@@ -46,9 +53,22 @@ type Props = {
   onSkillsChanged: () => void;
 };
 
-// Account settings: who is signed in, and every skill — the app's own and the ones the user wrote.
-// Everything opens in place on the page; nothing pops up.
-export function Account({ email, user, server = 'https://heq-run-6hf7.onrender.com', appVersion, planName, onPlans, onSignOut, onSwitchAccount, onStatusUpdated, onSkillsChanged }: Props) {
+export function Account({
+  email,
+  user,
+  server = 'https://heq-run-6hf7.onrender.com',
+  appVersion,
+  planName,
+  tone,
+  onToneChange,
+  defaultMode,
+  onDefaultModeChange,
+  onPlans,
+  onSignOut,
+  onSwitchAccount,
+  onStatusUpdated,
+  onSkillsChanged,
+}: Props) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
@@ -63,10 +83,10 @@ export function Account({ email, user, server = 'https://heq-run-6hf7.onrender.c
     setSyncMsg('');
     const res = await window.heq.syncHeqLink();
     if (res?.ok) {
-      setSyncMsg('تم تحديث حالة حساب HEQ Link والاشتراك.');
+      setSyncMsg('تم تحديث حالة حساب HEQ Link والاشتراك بنجاح.');
       onStatusUpdated?.();
     } else {
-      setSyncMsg(res?.error || 'تعذر المزامنة الآن.');
+      setSyncMsg(res?.error || 'تعذرت المزامنة حالياً.');
     }
     setSyncing(false);
   };
@@ -79,8 +99,13 @@ export function Account({ email, user, server = 'https://heq-run-6hf7.onrender.c
   const edit = async (skill: Skill) => {
     const full = await window.heq.readRecipe(skill.name);
     setError('');
-    // Editing one of the app's skills saves the user's own copy under the same name.
-    setDraft({ name: skill.name, title: skill.title, description: skill.description, body: full?.body?.trim() || '', previous: skill.own ? skill.name : undefined });
+    setDraft({
+      name: skill.name,
+      title: skill.title,
+      description: skill.description,
+      body: full?.body?.trim() || '',
+      previous: skill.own ? skill.name : undefined,
+    });
   };
 
   const save = async () => {
@@ -104,117 +129,203 @@ export function Account({ email, user, server = 'https://heq-run-6hf7.onrender.c
   };
 
   return (
-    <div className="page account-page">
-      <h1>
-        إعدادات <span className="gradient">الحساب</span>
-      </h1>
+    <div className="page settings-page">
+      <div className="settings-hero">
+        <div>
+          <h1>
+            إعدادات <span className="gradient">الحساب والوكيل</span>
+          </h1>
+          <p className="muted small" style={{ marginTop: 4 }}>
+            تحكّم بحسابك، أسلوب هجين، صلاحيات التنفيذ المحلي، والمهارات المخصّصة من مكان واحد.
+          </p>
+        </div>
+        {appVersion && <span className="version-pill" dir="ltr">HEQ Run Desktop v{appVersion}</span>}
+      </div>
 
-      <section className="account-block">
-        <div className="account-row">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      {/* 1. Profile & Subscription Card */}
+      <section className="glass settings-card">
+        <div className="settings-card-head">
+          <div className="settings-profile">
             {user?.avatar ? (
-              <img
-                src={user.avatar}
-                alt={user.name || ''}
-                style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', border: '1px solid rgba(255,255,255,0.2)' }}
-              />
+              <img src={user.avatar} alt={user.name || ''} className="avatar-img xl" />
             ) : (
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: '50%',
-                  background: 'rgba(157,147,255,0.22)',
-                  color: '#d7d2ff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 600,
-                }}
-              >
-                {(user?.name || email || 'H').charAt(0).toUpperCase()}
-              </div>
+              <div className="avatar-fallback xl">{(user?.name || email || 'H').charAt(0).toUpperCase()}</div>
             )}
-            <div>
-              <div className="label">الحساب {appVersion ? `• v${appVersion}` : ''}</div>
-              <div className="account-email">{user?.name || email}</div>
-              {user?.heq_id && <div className="small" style={{ color: '#c4beff' }} dir="ltr">@{user.heq_id}</div>}
-              <div className="muted small" dir="ltr">{email || user?.email}</div>
+            <div className="settings-profile-meta">
+              <div className="settings-profile-name">
+                <span>{user?.name || email}</span>
+                <span className="pill">{planName}</span>
+              </div>
+              <div className="settings-profile-sub">
+                {user?.heq_id && <span className="heq-handle" dir="ltr">@{user.heq_id}</span>}
+                <span className="muted small" dir="ltr">{email || user?.email}</span>
+              </div>
             </div>
           </div>
           <div className="account-actions">
-            <span className="pill">{planName}</span>
-            <button className="btn-ghost" onClick={onPlans}>
+            <button className="btn-primary compact-primary" onClick={onPlans}>
               الخطط والرصيد
             </button>
-            <button className="btn-ghost" onClick={onSwitchAccount}>
+            <button className="btn-ghost compact-btn" onClick={onSwitchAccount}>
               تبديل الحساب
             </button>
-            <button className="btn-ghost danger-text" onClick={onSignOut}>
+            <button className="btn-ghost compact-btn danger-text" onClick={onSignOut}>
               تسجيل الخروج
             </button>
           </div>
         </div>
       </section>
 
-      <section className="account-block">
-        <div className="account-row">
+      {/* 2. Agent Behavior & Local Execution Card */}
+      <section className="glass settings-card">
+        <div className="settings-section-bar">
           <div>
-            <h2 className="section-title">الربط مع HEQ Link</h2>
+            <h2 className="section-title">سلوك الوكيل «هجين» والتنفيذ المحلي</h2>
+            <p className="muted small">إعدادات اللغة، وضع الصلاحيات الافتراضي، وضمانات التشغيل المحلي على جهازك.</p>
+          </div>
+        </div>
+
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-title">أسلوب الحديث في المحادثة</div>
+              <div className="muted small">تبقى القوائم والأوامر والإجراءات الرسمية بالفصحى المعاصرة دائماً.</div>
+            </div>
+            <div className="track small" role="radiogroup" aria-label="أسلوب حديث هجين">
+              {(
+                [
+                  ['auto', 'هجين متكيّف'],
+                  ['msa', 'فصحى معاصرة'],
+                  ['dialect', 'حسب لهجتي'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={tone === id}
+                  className={tone === id ? 'tab-raised' : ''}
+                  onClick={() => onToneChange(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-title">وضع التنفيذ الافتراضي</div>
+              <div className="muted small">يحدّد متى يطلب هجين موافقتك قبل تشغيل أوامر الطرفية أو تعديل الملفات.</div>
+            </div>
+            <div className="track small" role="radiogroup" aria-label="وضع التنفيذ الافتراضي">
+              {(
+                [
+                  ['plan', 'تخطيط فقط'],
+                  ['ask', 'موافقة ذكية'],
+                  ['auto', 'تنفيذ تلقائي'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={defaultMode === id}
+                  className={defaultMode === id ? 'tab-raised' : ''}
+                  onClick={() => onDefaultModeChange(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="settings-guarantees">
+            <div className="guarantee-chip">
+              <span className="guarantee-dot ok" />
+              <div>
+                <div className="guarantee-title">تشغيل وتصدير محلي بالكامل</div>
+                <div className="muted small">تُنفّذ المهام وتعديلات المشاريع وتصدير الفيديو مباشرة على جهازك بسرعة وخصوصية كاملة.</div>
+              </div>
+            </div>
+            <div className="guarantee-chip">
+              <span className="guarantee-dot ok" />
+              <div>
+                <div className="guarantee-title">ملكية كاملة لأعمالك وسجلّك</div>
+                <div className="muted small">تُحفظ جميع تعديلاتك ومشاريعك باسمك فقط دون أي بصمات أو توقيع لأي جهة خارجية.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. HEQ Link Integration Card */}
+      <section className="glass settings-card">
+        <div className="settings-row" style={{ borderTop: 0, paddingTop: 0 }}>
+          <div className="settings-row-info">
+            <div className="settings-title-line">
+              <h2 className="section-title">الربط مع منظومة HEQ Link</h2>
+              <span className={`state-chip ${user?.heq_link_linked ? 'done' : 'failed'}`}>
+                {user?.heq_link_linked ? 'متصل' : 'غير مرتبط'}
+              </span>
+            </div>
             {user?.heq_link_linked ? (
               <>
-                <p className="muted small">حسابك مرتبط بـ HEQ Link؛ يتزامن اشتراك HEQ Pro / HEQ Pro+ وخيار النشر تلقائياً.</p>
-                <p className="small" style={{ marginTop: 6 }}>
-                  النشر على HEQ Link:{' '}
-                  <b>
-                    {!user.heq_link_settings?.agent_publish
-                      ? 'موقوف'
-                      : user.heq_link_settings?.agent_publish_direct
-                      ? 'مباشر'
-                      : 'بمراجعة'}
-                  </b>{' '}
+                <p className="muted small">يتزامن اشتراك HEQ Pro / HEQ Pro+ وخيارات النشر تلقائياً مع حسابك.</p>
+                <div className="settings-inline-meta">
+                  <span className="small">
+                    حالة النشر:{' '}
+                    <b>
+                      {!user.heq_link_settings?.agent_publish
+                        ? 'متوقف'
+                        : user.heq_link_settings?.agent_publish_direct
+                        ? 'مباشر'
+                        : 'بمراجعة'}
+                    </b>
+                  </span>
                   <button
                     type="button"
-                    className="link"
+                    className="link small"
                     onClick={() => window.heq.openExternal(buildHeqLinkSettingsUrl(user.heq_link_settings_url, user.heq_id))}
                   >
-                    فتح إعدادات HEQ Link
+                    فتح إعدادات HEQ Link ↗
                   </button>
-                </p>
+                </div>
               </>
             ) : user?.heq_link_needs_relink ? (
-              <p className="error small">تم فك الربط مع HEQ Link. أعد الربط من موقع HEQ Run لاستعادة مزايا الاشتراك والنشر.</p>
+              <p className="error small">تم فك الربط مع HEQ Link. أعد الربط لاستعادة الاشتراك ومزايا النشر.</p>
             ) : (
-              <p className="muted small">اربط حسابك بـ HEQ Link من موقع HEQ Run لتفعيل اشتراك HEQ Pro / HEQ Pro+ الموحد ونشر الفيديوهات مباشرة.</p>
+              <p className="muted small">اربط حسابك بـ HEQ Link لتفعيل الاشتراك الموحد ونشر مشاريعك مباشرة.</p>
             )}
-            {syncMsg && <p className="muted small">{syncMsg}</p>}
+            {syncMsg && <p className="muted small" style={{ marginTop: 4 }}>{syncMsg}</p>}
           </div>
           <div className="account-actions">
             {user?.heq_link_linked ? (
-              <button className="btn-ghost" onClick={syncNow} disabled={syncing}>
-                {syncing ? 'جارٍ التحديث…' : 'مزامنة الآن'}
+              <button className="btn-ghost compact-btn" onClick={syncNow} disabled={syncing}>
+                {syncing ? 'جارٍ المزامنة…' : 'مزامنة الآن'}
               </button>
             ) : (
-              <button className="btn-primary" onClick={() => window.heq.openExternal(`${server}/auth/heqlink/start?mode=link`)}>
-                {user?.heq_link_needs_relink ? 'أعد الربط بـ HEQ Link' : 'اربط حسابك بـ HEQ Link'}
+              <button className="btn-primary compact-primary" onClick={() => window.heq.openExternal(`${server}/auth/heqlink/start?mode=link`)}>
+                {user?.heq_link_needs_relink ? 'إعادة الربط' : 'ربط HEQ Link'}
               </button>
             )}
           </div>
         </div>
       </section>
 
-      <section className="account-block">
-        <div className="account-row">
+      {/* 4. Skills Card */}
+      <section className="glass settings-card">
+        <div className="settings-card-head">
           <div>
-            <h2 className="section-title">المهارات</h2>
-            <p className="muted small">اكتب / بالمحادثة لتختار مهارة. فيك تكتب مهارة هون، أو تلصقها بالمحادثة وتقول لهجين «احفظها كمهارة».</p>
+            <h2 className="section-title">المهارات المخصّصة (/skills)</h2>
+            <p className="muted small">اكتب / داخل صندوق المحادثة لتشغيل أي مهارة، أو أنشئ مهارة جديدة هنا.</p>
           </div>
           <div className="account-actions">
-            <button className="btn-ghost" onClick={() => window.heq.openRecipesFolder()}>
-              افتح مجلد المهارات
+            <button className="btn-ghost compact-btn" onClick={() => window.heq.openRecipesFolder()}>
+              فتح المجلد
             </button>
-            <button className="btn-primary" onClick={() => (setError(''), setDraft({ ...EMPTY }))}>
-              مهارة جديدة
+            <button className="btn-primary compact-primary" onClick={() => (setError(''), setDraft({ ...EMPTY }))}>
+              + مهارة جديدة
             </button>
           </div>
         </div>
@@ -224,32 +335,32 @@ export function Account({ email, user, server = 'https://heq-run-6hf7.onrender.c
             <div className="field-row">
               <label className="field">
                 <span>الاسم بعد /</span>
-                <input dir="auto" value={draft.name} placeholder="إعلان-مطعم" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+                <input dir="auto" value={draft.name} placeholder="مراجعة-كود" onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
               </label>
               <label className="field">
                 <span>العنوان</span>
-                <input value={draft.title} placeholder="إعلان لمطعم" onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+                <input value={draft.title} placeholder="مراجعة كود شاملة" onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
               </label>
             </div>
             <label className="field">
-              <span>شو بتعمل، بسطر واحد</span>
-              <input value={draft.description} placeholder="نص قصير بيبلش بالأكلة، وبينتهي بالعنوان ورقم الحجز" onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+              <span>وصف مختصر في سطر واحد</span>
+              <input value={draft.description} placeholder="يفحص الأداء والأمان والاختبارات ويقترح إصلاحات دقيقة" onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
             </label>
             <label className="field">
               <span>تعليمات المهارة لهجين</span>
               <textarea
                 dir="auto"
                 value={draft.body}
-                placeholder="اكتب أو الصق كيف بدك هجين يشتغل بهالمهارة: الترتيب، الأسلوب، القواعد…"
+                placeholder="اكتب الخطوات والقواعد التي تريد من هجين اتباعها عند استدعاء هذه المهارة…"
                 onChange={(event) => setDraft({ ...draft, body: event.target.value })}
               />
             </label>
             {error && <p className="error small">{error}</p>}
             <div className="account-actions">
-              <button className="btn-primary" onClick={save}>
-                احفظ المهارة
+              <button className="btn-primary compact-primary" onClick={save}>
+                حفظ المهارة
               </button>
-              <button className="btn-ghost" onClick={() => setDraft(null)}>
+              <button className="btn-ghost compact-btn" onClick={() => setDraft(null)}>
                 إلغاء
               </button>
             </div>
@@ -258,24 +369,22 @@ export function Account({ email, user, server = 'https://heq-run-6hf7.onrender.c
 
         {!draft && error && <p className="error small">{error}</p>}
 
-        <div className="skill-list">
+        <div className="skill-grid">
           {skills.map((skill) => (
-            <div key={skill.name} className={`skill-row ${saved === skill.name ? 'just-saved' : ''}`}>
-              <div className="skill-main">
-                <div className="skill-name">
-                  <code>/{skill.name}</code>
-                  <span>{skill.title}</span>
-                  <span className={`tag ${skill.own ? '' : 'soft'}`}>{skill.own ? 'مهارتك' : 'من التطبيق'}</span>
-                </div>
-                {skill.description && <p className="muted small">{skill.description}</p>}
+            <div key={skill.name} className={`skill-card ${saved === skill.name ? 'just-saved' : ''}`}>
+              <div className="skill-card-top">
+                <code dir="ltr">/{skill.name}</code>
+                <span className={`tag ${skill.own ? '' : 'soft'}`}>{skill.own ? 'مخصّصة' : 'مدمجة'}</span>
               </div>
-              <div className="skill-actions">
-                <button className="link" onClick={() => edit(skill)}>
-                  {skill.own ? 'تعديل' : 'عدّل نسخة إلك'}
+              <div className="skill-card-title">{skill.title}</div>
+              {skill.description && <p className="muted small skill-card-desc">{skill.description}</p>}
+              <div className="skill-card-actions">
+                <button className="link small" onClick={() => edit(skill)}>
+                  {skill.own ? 'تعديل' : 'تخصيص نسخة'}
                 </button>
                 {skill.own && (
-                  <button className="link danger-text" onClick={() => remove(skill.name)} onBlur={() => setConfirm('')}>
-                    {confirm === skill.name ? 'متأكد؟ اكبس كمان مرة' : 'حذف'}
+                  <button className="link small danger-text" onClick={() => remove(skill.name)} onBlur={() => setConfirm('')}>
+                    {confirm === skill.name ? 'تأكيد الحذف؟' : 'حذف'}
                   </button>
                 )}
               </div>

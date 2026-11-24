@@ -1,83 +1,179 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { api } = require('./session.cjs');
-const { runTool } = require('./tools.cjs');
+const { runTool, classifyCommandRisk } = require('./tools.cjs');
 
-// Long jobs (measuring a dozen recordings, then building and rendering) need room for many steps.
-const MAX_STEPS = 40;
+const MAX_STEPS = 45;
 
-// What the user reads when a step cannot go on: what happened and what to do, without technical words.
+// Clean Modern Standard Arabic status messages for stops and errors.
 const STOPS = {
-  credits: 'خلص رصيدك لليوم. بيتجدد لحاله بعد منتصف الليل، أو فيك ترقّي خطتك من صفحة الخطط.',
-  ultra_paid: 'HEQ Ultra متاح بالخطط المدفوعة بس. رجعت لـ HEQ Lite، أو شوف صفحة الخطط.',
-  session_limit: 'هالمحادثة وصلت للحد تبع خطتك. ابدأ محادثة جديدة من زر "محادثة جديدة" وبنكمل من هونيك.',
-  context_full: 'المحادثة صارت طويلة كتير على ذاكرة خطتك. ابدأ محادثة جديدة، وملفات المشروع بتضل متل ما هي.',
-  offline: 'ما قدرت أوصل للسيرفر. تأكد إن النت شغال وجرب كمان مرة.',
-  server: 'السيرفر ما رد هالمرة. استنى دقيقة وجرب كمان مرة.',
-  busy: 'خدمة الذكاء عليها ضغط هلق. استنى دقيقة وجرب كمان مرة، رصيدك ما انخصم.',
-  timeout: 'الرد تأخر كتير هالمرة. جرب كمان مرة، رصيدك ما انخصم.',
-  refused: 'الخدمة ما قبلت الطلب هالمرة. جرب تكتبه بطريقة تانية، وإذا تكرر خبرنا.',
-  empty: 'ما وصلني رد هالمرة. جرب كمان مرة، رصيدك ما انخصم.',
+  credits: 'انتهى رصيدك اليومي. يتجدد الرصيد تلقائياً عند منتصف الليل (UTC)، أو يمكنك الترقية من صفحة الخطط.',
+  ultra_paid: 'هذا النموذج متاح ضمن باقات HEQ Pro و HEQ Pro+ فقط. يمكنك استخدام HEQ Auto أو الترقية من صفحة الخطط.',
+  session_limit: 'وصلت هذه المحادثة إلى الحد الأقصى لباقتك. ابدأ محادثة جديدة من زر "محادثة جديدة" للمتابعة.',
+  context_full: 'وصلت ذاكرة المحادثة إلى حدها الأقصى. ابدأ محادثة جديدة وستبقى جميع ملفات مشروعك كما هي.',
+  offline: 'تعذر الوصول إلى الخادم. تأكد من اتصالك بالإنترنت وحاول مجدداً.',
+  server: 'لم يستجب الخادم هذه المرة. انتظر لحظة وحاول مجدداً.',
+  busy: 'خدمة الذكاء الاصطناعي تشهد ضغطاً مرتفعاً الآن. انتظر قليلاً وحاول مجدداً — لم يُخصم رصيدك.',
+  timeout: 'استغرق الرد وقتاً أطول من المعتاد. حاول مجدداً — لم يُخصم رصيدك.',
+  refused: 'لم يتمكن النظام من معالجة هذا الطلب بصيغته الحالية. جرّب إعادة صياغته بوضوح أكبر.',
+  empty: 'لم يصل رد من النموذج هذه المرة. حاول مجدداً — لم يُخصم رصيدك.',
+  aborted: 'تم إيقاف التنفيذ بناءً على طلبك.',
 };
+
+const READ_ONLY_TOOLS = new Set([
+  'list_project_files',
+  'find_files',
+  'grep_search',
+  'read_file',
+  'read_skill',
+  'web_search',
+  'fetch_url',
+  'browser_snapshot',
+  'browser_console',
+  'check_video',
+  'measure_audio',
+  'preview_site',
+]);
 
 class Stop extends Error {}
 
-async function step(history, model, session) {
-  const response = await api('/api/agent/turn', { method: 'POST', body: JSON.stringify({ contents: history, model, session }) }).catch(() => null);
+async function step(history, model, session, tone, signal) {
+  const response = await api('/api/agent/turn', {
+    method: 'POST',
+    signal,
+    body: JSON.stringify({ contents: history, model, session, tone }),
+  }).catch((err) => {
+    if (err?.name === 'AbortError') throw new Stop(STOPS.aborted);
+    return null;
+  });
   if (!response) throw new Stop(STOPS.offline);
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
   const code = response.status === 402 ? 'credits' : data.error === 'agent_failed' ? data.reason : data.error;
   if (code === 'too_long') return { tooLong: true };
+  if (code === 'context_full') return { contextFull: true };
   throw new Stop(STOPS[code] || STOPS.server);
 }
 
-const TOO_LONG =
-  'Note from the app: your last answer was cut off because it was too long for one message, so nothing was done. Write big files in parts: first write_file with the top level and the first scene only, then add each further scene with edit_file (or by reading and writing the file again), one scene per message. Continue now.';
+async function tryCompactHistory(history, emit) {
+  if (history.length < 8) return false;
+  emit({ type: 'notice', text: 'اقتربت ذاكرة المحادثة من الامتلاء — جارٍ تلخيص السياق تلقائياً للمتابعة دون انقطاع.' });
+  const keepTail = history.slice(-4);
+  const older = history.slice(0, -4);
+  const res = await api('/api/agent/compact', {
+    method: 'POST',
+    body: JSON.stringify({ contents: older }),
+  }).catch(() => null);
+  const data = res?.ok ? await res.json().catch(() => null) : null;
+  if (!data?.summary) return false;
+  history.splice(
+    0,
+    history.length,
+    { role: 'user', parts: [{ text: `[ملخص السياق السابق للمحادثة]\n${data.summary}` }] },
+    { role: 'model', parts: [{ text: 'تم استيعاب ملخص السياق السابق. سأواصل العمل من حيث توقفنا.' }] },
+    ...keepTail
+  );
+  return true;
+}
 
-// The model decides and the app acts: each step either answers or asks for tools,
-// which run here on the user's computer before the conversation continues.
-// Notes from the app ride along with the user's words: the chosen recipe and whether to ask before acting.
+const TOO_LONG =
+  'Note from the app: your last response exceeded the single-message token limit, so nothing was executed. Write large files incrementally: create the skeleton with write_file, then expand sections with edit_file. Continue now.';
+
 const MODES = {
-  ask: 'Note from the app: the user wants you to ask before every step that makes or changes something, and to wait for their answer.',
-  auto: 'Note from the app: the user lets you decide on your own. Do not stop for approvals; make sensible choices, say each one in a line as you go, and only ask when something essential is missing (such as facts about their product). Still never invent facts.',
+  plan: 'Note from the app: PLAN MODE is active. You may ONLY inspect files, search, and read documentation. Do NOT modify files, run mutating commands, or delete anything. Present a clear, actionable plan and wait for the user.',
+  ask: 'Note from the app: SAFE APPROVAL MODE is active. Read/search freely, and for shell commands or file changes proceed carefully — the app will prompt the user to approve sensitive commands before execution.',
+  auto: 'Note from the app: AUTO MODE is active. Execute workspace reads, edits, builds, and safe/standard commands autonomously, narrating each step concisely. Only pause for dangerous commands, missing essential user facts, or HEQ Link publishing.',
 };
 
-async function runAgent(history, text, project, { model, session, mode = 'ask', recipe = null, skills = [], confirmPublish = null }, emit) {
-  const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
-  if (skills.length) parts.push({ text: `Note from the app: skills on this computer: ${skills.map((skill) => `${skill.name} (${skill.title})`).join(', ')}.` });
-  if (recipe) parts.push({ text: `Note from the app: the user chose the recipe "${recipe.title}" for this request. Follow it:
+function readProjectMemory(project) {
+  try {
+    const memPath = path.join(project, 'HEQ.md');
+    if (fs.existsSync(memPath) && fs.statSync(memPath).size <= 32_000) {
+      return fs.readFileSync(memPath, 'utf8').trim();
+    }
+  } catch {}
+  return '';
+}
 
-${recipe.body}` });
-  // After a stop mid-task the last turn may already be the user's (tool results); the new words join it.
+async function runAgent(
+  history,
+  text,
+  project,
+  { model = 'auto', session, mode = 'ask', tone = 'auto', recipe = null, attachments = [], skills = [], confirmPublish = null, confirmCommand = null, signal = null },
+  emit
+) {
+  const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
+  if (Array.isArray(attachments) && attachments.length) {
+    for (const att of attachments.slice(0, 6)) {
+      if (att?.kind === 'image' && att.dataBase64 && att.mimeType) {
+        parts.push({ inlineData: { mimeType: att.mimeType, data: String(att.dataBase64) } });
+        parts.push({ text: `[المستخدم أرفق صورة: ${att.name || 'image'}]` });
+      } else if (att?.textContent) {
+        parts.push({ text: `[ملف مرفق من المستخدم: ${att.name || 'file'}]\n\`\`\`\n${String(att.textContent).slice(0, 20_000)}\n\`\`\`` });
+      } else if (att?.projectPath) {
+        parts.push({ text: `[ملف مرفق محفوظ داخل المشروع في المسار: ${att.projectPath}]` });
+      }
+    }
+  }
+  if (history.length === 0) {
+    const memory = readProjectMemory(project);
+    if (memory) {
+      parts.push({ text: `Note from the app: project memory loaded from HEQ.md:\n\n${memory}` });
+    }
+  }
+  if (skills.length) {
+    parts.push({ text: `Note from the app: skills available on this computer: ${skills.map((skill) => `${skill.name} (${skill.title})`).join(', ')}.` });
+  }
+  if (recipe) {
+    parts.push({ text: `Note from the app: the user chose the skill "/${recipe.name}" (${recipe.title}). Follow it:\n\n${recipe.body}` });
+  }
+
   const last = history[history.length - 1];
   if (last?.role === 'user') last.parts.push(...parts);
   else history.push({ role: 'user', parts });
+
   const mark = history.length;
   let nudges = 0;
+  let compactedOnce = false;
+
   try {
     for (let i = 0; i < MAX_STEPS; i++) {
-      const data = await step(history, model, session);
+      if (signal?.aborted) throw new Stop(STOPS.aborted);
+
+      const data = await step(history, model, session, tone, signal);
+      if (data.contextFull) {
+        if (!compactedOnce && (await tryCompactHistory(history, emit))) {
+          compactedOnce = true;
+          continue;
+        }
+        throw new Stop(STOPS.context_full);
+      }
       if (data.tooLong) {
-        if (nudges >= 3) throw new Stop('الملف اللي عم يكتبه هجين طويل كتير لرسالة وحدة. جرب HEQ Ultra أو قسّم الطلب.');
+        if (nudges >= 3) throw new Stop('الملف الذي يكتبه هجين طويل جداً لرسالة واحدة. جرّب HEQ Pro أو تقسيم الطلب إلى أجزاء.');
         nudges++;
-        emit({ type: 'notice', text: 'الرد طلع أطول من المسموح برسالة وحدة، فطلبت من هجين يكتب الملف على أجزاء.' });
+        emit({ type: 'notice', text: 'تجاوز الرد الحد المسموح لرسالة واحدة؛ طُلب من هجين كتابة التعديلات على أجزاء.' });
         history[history.length - 1].parts.push({ text: TOO_LONG });
         continue;
       }
+
       history.push(data.content);
-      emit({ type: 'usage', usage: data.usage, limits: data.limits, balance: data.balance });
+      emit({ type: 'usage', usage: data.usage, routed: data.routed || null, limits: data.limits, balance: data.balance });
       const said = data.content.parts.map((part) => part.text || '').join('').trim();
-      if (said) emit({ type: 'text', text: said });
+      if (said) emit({ type: 'text', text: said, routed: data.routed || null });
+
       const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
       if (!calls.length) {
-        // A message that neither acts nor asks usually stopped on a promise ("one moment, writing it now").
-        // The app sends the model back to work, twice at most, so the user is not left waiting on nothing.
         const asks = /[؟?]/.test(said);
-        if (!asks && nudges < 2 && i < MAX_STEPS - 1) {
+        if (!asks && nudges < 2 && i < MAX_STEPS - 1 && mode !== 'plan') {
           nudges++;
           history.push({
             role: 'user',
-            parts: [{ text: 'Note from the app: your last message neither called a tool nor asked the user anything. If the work is not finished, continue it now with tool calls, starting with the step you just announced. If it is finished, give the final report and end with one question to the user.' }],
+            parts: [
+              {
+                text: 'Note from the app: your last message neither called a tool nor asked a question. If work remains, execute the next tool call now; if finished, present the concise final summary.',
+              },
+            ],
           });
           continue;
         }
@@ -86,16 +182,27 @@ ${recipe.body}` });
 
       const results = [];
       const pictures = [];
+
       for (const call of calls) {
-        const id = `${Date.now()}-${Math.random()}`;
-        emit({ type: 'tool', id, name: call.name, args: call.args || {} });
+        if (signal?.aborted) throw new Stop(STOPS.aborted);
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const args = call.args || {};
+        emit({ type: 'tool', id, name: call.name, args });
+
         try {
-          // Publishing to HEQ Link ALWAYS requires explicit user confirmation in the chat first (even in direct/auto mode)
+          // Enforce PLAN mode strictly (block mutating tools).
+          if (mode === 'plan' && !READ_ONLY_TOOLS.has(call.name)) {
+            const blocked = { blocked: true, reason: 'وضع التخطيط (Plan) مفعّل حالياً؛ لا يمكن تعديل الملفات أو تشغيل أوامر تنفيذية حتى يبدّل المستخدم الوضع.' };
+            emit({ type: 'tool_failed', id, error: blocked.reason, detail: 'plan_mode_readonly' });
+            results.push({ functionResponse: { name: call.name, response: { error: blocked.reason } } });
+            continue;
+          }
+
+          // HEQ Link publish ALWAYS requires explicit confirmation card.
           if (call.name === 'publish_to_heq_link') {
             if (typeof confirmPublish !== 'function') {
               throw new Error('النشر على HEQ Link غير متاح حالياً.');
             }
-            const args = call.args || {};
             const draft = {
               id,
               idempotency_key: randomUUID(),
@@ -111,45 +218,58 @@ ${recipe.body}` });
             continue;
           }
 
-          const result = await runTool(project, call.name, call.args || {}, {
+          // Shell command safety gate:
+          // - dangerous commands ALWAYS require user approval (even in auto mode).
+          // - standard commands require approval in ask mode; safe read-only commands run smoothly.
+          if (call.name === 'run_command') {
+            const risk = classifyCommandRisk(args.command);
+            const needsApproval = risk === 'dangerous' || (mode === 'ask' && risk !== 'safe');
+            if (needsApproval && typeof confirmCommand === 'function') {
+              emit({ type: 'stage', id, text: 'بانتظار موافقتك لتشغيل الأمر' });
+              const decision = await confirmCommand({
+                id,
+                command: String(args.command || ''),
+                cwd: String(args.cwd || ''),
+                risk,
+              });
+              if (!decision || decision.action !== 'allow') {
+                const denied = { cancelled: true, message: 'رفض المستخدم تشغيل هذا الأمر في الطرفية.' };
+                emit({ type: 'tool_failed', id, error: denied.message, detail: 'user_denied' });
+                results.push({ functionResponse: { name: call.name, response: { error: denied.message } } });
+                continue;
+              }
+            }
+          }
+
+          const result = await runTool(project, call.name, args, {
             onProgress: (progress) => emit({ type: 'progress', id, progress }),
             notify: (message) => emit({ type: 'notice', text: message }),
-            onStage: (text) => emit({ type: 'stage', id, text }),
+            onStage: (stageText) => emit({ type: 'stage', id, text: stageText }),
+            onOutput: (chunk) => emit({ type: 'terminal', id, chunk }),
+            signal,
           });
-          // Frames from a check go to the model as real pictures, after the answers; the answer only says what each one shows.
+
           if (Array.isArray(result?.pictures)) {
-            const shown = result.pictures.map((picture, n) => ({ picture: n + 1, scene: picture.scene, second: picture.second }));
             pictures.push(...result.pictures);
-            const { pictures: _, ...rest } = result;
-            emit({ type: 'tool_done', id, result: { ...rest, pictures: shown.length } });
-            results.push({ functionResponse: { name: call.name, response: { result: { ...rest, pictures: shown } } } });
-            continue;
+            const { pictures: _, ...summary } = result;
+            emit({ type: 'tool_done', id, result: summary });
+            results.push({ functionResponse: { name: call.name, response: { result: summary } } });
+          } else {
+            emit({ type: 'tool_done', id, result });
+            results.push({ functionResponse: { name: call.name, response: { result } } });
           }
-          emit({ type: 'tool_done', id, result });
-          results.push({ functionResponse: { name: call.name, response: { result } } });
         } catch (error) {
-          emit({ type: 'tool_failed', id, error: error.message, detail: error.detail });
-          // The model also gets the technical reason, so it can fix its own file; the user sees only the plain words.
-          results.push({ functionResponse: { name: call.name, response: { error: error.message, ...(error.detail ? { technical: String(error.detail).slice(0, 600) } : {}) } } });
+          const message = error?.message || 'تعذر تنفيذ الأداة.';
+          emit({ type: 'tool_failed', id, error: message, detail: error?.detail });
+          results.push({ functionResponse: { name: call.name, response: { error: message, ...(error?.detail ? { technical: error.detail } : {}) } } });
         }
       }
-      if (pictures.length) {
-        // Only the newest check's frames stay in the conversation; older ones become a short note.
-        for (const turn of history)
-          turn.parts = turn.parts.map((part) => (part.inlineData ? { text: '(frames from an earlier check, replaced by newer ones)' } : part));
-        results.push({ text: `Frames from the check, in order: ${pictures.map((picture, n) => `picture ${n + 1} = scene ${picture.scene} at ${picture.second}s`).join('; ')}.` });
-        for (const picture of pictures.slice(0, 8)) results.push({ inlineData: { mimeType: 'image/jpeg', data: picture.data } });
-      }
-      history.push({ role: 'user', parts: results });
+
+      history.push({ role: 'user', parts: [...results, ...pictures] });
     }
-    emit({ type: 'notice', text: 'وقفت هون لأن المهمة طالت كتير بخطوة وحدة. اكتب "كمّل" وبتابع من وين وقفت.' });
+    throw new Stop('استغرقت المهمة عدداً كبيراً من الخطوات. أرسل رسالة قصيرة لمتابعة العمل من النقطة الحالية.');
   } catch (error) {
-    // A step that never reached the model leaves no trace, so the user can simply send again.
-    if (history.length === mark) {
-      const turn = history[mark - 1];
-      turn.parts.splice(turn.parts.length - parts.length);
-      if (!turn.parts.length) history.pop();
-    }
+    if (history.length === mark) history.pop();
     if (error instanceof Stop) throw error;
     throw new Stop(STOPS.server);
   }
