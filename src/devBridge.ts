@@ -14,8 +14,10 @@ export function installDevBridgeIfNeeded() {
 
   const agentListeners: ((event: any) => void)[] = [];
   const browserListeners: ((state: any) => void)[] = [];
+  const terminalListeners: ((event: any) => void)[] = [];
   const emitAgent = (event: any) => agentListeners.forEach((fn) => fn(event));
   const emitBrowser = (state: any) => browserListeners.forEach((fn) => fn(state));
+  const emitTerminal = (event: any) => terminalListeners.forEach((fn) => fn(event));
 
   const mockBrowserShot =
     'data:image/svg+xml;utf8,' +
@@ -63,7 +65,10 @@ export function installDevBridgeIfNeeded() {
   };
 
   (window as any).__heqDevDemo = () => {
-    emitAgent({ type: 'text', text: 'سأفحص ملفات المشروع وأحدّث طبقة التوجيه الهجين ثم أشغّل الاختبارات عبر الطرفية.' });
+    emitAgent({
+      type: 'text',
+      text: 'سأفحص ملفات المشروع وأحدّث طبقة التوجيه الهجين ثم أشغّل الاختبارات عبر الطرفية. ويمكنك أيضاً تشغيل خادم التطوير مباشرة بالأمر التالي:\n\n```bash\nnpm run dev -- --port 3000\n```',
+    });
     const id1 = 'demo-grep';
     emitAgent({ type: 'tool', id: id1, name: 'grep_search', args: { query: 'AGENT_MODELS', subdir: 'server' } });
     emitAgent({ type: 'tool_done', id: id1, result: { count: 4, matches: [{ file: 'server/desktop.js', line: 615, text: 'export const AGENT_MODELS = {' }] } });
@@ -210,6 +215,15 @@ export function installDevBridgeIfNeeded() {
       emitBrowser({ open: false, url: '', title: '', loading: false, consoleCount: 0, screenshot: '' });
       return { open: false };
     },
+    runTerminal: async (command: string) => {
+      const id = `term-${Date.now()}`;
+      emitTerminal({ type: 'start', id, command });
+      await new Promise((r) => setTimeout(r, 260));
+      emitTerminal({ type: 'chunk', id, chunk: `> Executing: ${command}\n✓ Completed cleanly in 0.28s\n` });
+      emitTerminal({ type: 'done', id, result: { command, exitCode: 0, ok: true, durationMs: 280, output: `> Executing: ${command}\n✓ Completed cleanly in 0.28s` } });
+      return { ok: true, id };
+    },
+    abortTerminal: async () => ({ ok: true }),
     openExternal: async () => {},
     send: async (text: string) => {
       const id = `cmd-${Date.now()}`;
@@ -236,5 +250,6 @@ export function installDevBridgeIfNeeded() {
     onAuthEvent: () => {},
     onAgent: (listener: (e: any) => void) => agentListeners.push(listener),
     onBrowser: (listener: (s: any) => void) => browserListeners.push(listener),
+    onTerminal: (listener: (e: any) => void) => terminalListeners.push(listener),
   };
 }

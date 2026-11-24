@@ -250,7 +250,16 @@ async function runAgent(
           });
 
           if (Array.isArray(result?.pictures)) {
-            pictures.push(...result.pictures);
+            for (const pic of result.pictures) {
+              if (pic?.inlineData?.data && pic?.inlineData?.mimeType) {
+                pictures.push({ inlineData: { mimeType: pic.inlineData.mimeType, data: pic.inlineData.data } });
+              } else if (typeof pic?.data === 'string' && pic.data.length > 0) {
+                if (pic.scene !== undefined || pic.second !== undefined) {
+                  pictures.push({ text: `Frame: scene ${pic.scene ?? '?'}, second ${pic.second ?? '?'}` });
+                }
+                pictures.push({ inlineData: { mimeType: pic.mimeType || 'image/jpeg', data: pic.data } });
+              }
+            }
             const { pictures: _, ...summary } = result;
             emit({ type: 'tool_done', id, result: summary });
             results.push({ functionResponse: { name: call.name, response: { result: summary } } });

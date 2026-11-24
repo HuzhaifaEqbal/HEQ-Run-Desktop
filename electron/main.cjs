@@ -7,7 +7,7 @@ const { Readable } = require('node:stream');
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require('electron');
 const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
-const { inside, listFiles } = require('./tools.cjs');
+const { inside, listFiles, runTool } = require('./tools.cjs');
 const { runAgent } = require('./agent.cjs');
 const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow } = require('./browser.cjs');
 const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
@@ -27,6 +27,7 @@ let session = randomUUID();
 const pendingPublishConfirmations = new Map();
 const pendingCommandConfirmations = new Map();
 let activeAbortController = null;
+let activeTerminalController = null;
 const clearPendingPublishes = () => {
   for (const [, resolve] of pendingPublishConfirmations) resolve({ action: 'cancel' });
   pendingPublishConfirmations.clear();
@@ -142,6 +143,45 @@ app.whenReady().then(() => {
   ipcMain.handle('browser:open', (event, url) => browserOpen({ url }).then((r) => ({ ok: true, url: r.url, title: r.title })).catch((e) => ({ ok: false, error: e?.message || 'تعذر فتح الرابط' })));
   ipcMain.handle('browser:show', () => showBrowserWindow());
   ipcMain.handle('browser:close', () => closeBrowserWindow());
+
+  ipcMain.handle('terminal:run', async (event, command, cwd = '') => {
+    const cleanCmd = String(command || '').trim();
+    if (!cleanCmd) return { ok: false, error: 'الأمر فارغ' };
+    const id = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (activeTerminalController) {
+      try { activeTerminalController.abort(); } catch {}
+    }
+    const controller = new AbortController();
+    activeTerminalController = controller;
+    send('terminal:event', { type: 'start', id, command: cleanCmd });
+    try {
+      const res = await runTool(
+        project,
+        'run_command',
+        { command: cleanCmd, cwd: String(cwd || ''), timeout_seconds: 180 },
+        {
+          onOutput: (chunk) => send('terminal:event', { type: 'chunk', id, chunk }),
+          signal: controller.signal,
+        }
+      );
+      send('terminal:event', { type: 'done', id, result: res });
+      return { ok: true, id, result: res };
+    } catch (err) {
+      const msg = err?.message || 'تعذر تنفيذ الأمر';
+      send('terminal:event', { type: 'error', id, error: msg });
+      return { ok: false, id, error: msg };
+    } finally {
+      if (activeTerminalController === controller) activeTerminalController = null;
+    }
+  });
+
+  ipcMain.handle('terminal:abort', async () => {
+    if (activeTerminalController) {
+      try { activeTerminalController.abort(); } catch {}
+      activeTerminalController = null;
+    }
+    return { ok: true };
+  });
   protocol.handle('heq-file', (request) => {
     try {
       const relative = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '');
@@ -327,6 +367,26 @@ app.whenReady().then(() => {
 
   ipcMain.handle('credits:get', () => api('/api/credits').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));
+  ipcMain.handle('agent:stt', async (event, { audioBase64, mimeType }) => {
+    try {
+      const response = await api('/api/agent/stt', { method: 'POST', body: JSON.stringify({ audioBase64, mimeType }) });
+      const data = await response.json().catch(() => ({}));
+      return response.ok && data?.text ? { ok: true, text: data.text } : { ok: false, error: data?.error || 'تعذر تحويل الصوت إلى نص' };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بخدمة تحويل الصوت' };
+    }
+  });
+  ipcMain.handle('agent:tts', async (event, { text, voice }) => {
+    try {
+      const response = await api('/api/agent/tts', { method: 'POST', body: JSON.stringify({ text, voice }) });
+      const data = await response.json().catch(() => ({}));
+      return response.ok && data?.audioBase64
+        ? { ok: true, mimeType: data.mimeType || 'audio/wav', audioBase64: data.audioBase64 }
+        : { ok: false, error: data?.error || 'تعذر تحويل النص إلى صوت' };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بخدمة النطق الصوتي' };
+    }
+  });
 
   // HEQ Link ecosystem helpers (Desktop NEVER holds HEQ_RUN_CLIENT_SECRET; all calls go via HEQ Run server)
   ipcMain.handle('heqlink:sync', async () => {

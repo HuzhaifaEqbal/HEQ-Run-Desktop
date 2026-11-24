@@ -1,19 +1,32 @@
 import { Fragment, useState, type ReactNode } from 'react';
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'powershell', 'ps1', 'cmd', 'bat', 'terminal', 'console']);
+
+function CodeBlock({ lang, code, onRunCommand }: { lang: string; code: string; onRunCommand?: (cmd: string) => void }) {
   const [copied, setCopied] = useState(false);
+  const cleanLang = (lang || '').toLowerCase().trim();
+  const isShell = SHELL_LANGS.has(cleanLang) || (!cleanLang && /^\s*(npm|npx|pnpm|yarn|node|python|pip|git|cd|ls|dir|mkdir|tsc|vite|docker|curl)\b/m.test(code));
+
   const copy = () => {
     navigator.clipboard?.writeText(code).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
+
   return (
-    <div className="rich-code-block" dir="ltr">
+    <div className={`rich-code-block ${isShell ? 'is-shell' : ''}`} dir="ltr">
       <div className="rich-code-head">
-        <span>{lang || 'code'}</span>
-        <button type="button" className="rich-copy-btn" onClick={copy}>
-          {copied ? 'تم النسخ ✓' : 'نسخ'}
-        </button>
+        <span>{lang || (isShell ? 'terminal' : 'code')}</span>
+        <div className="rich-code-actions" dir="rtl">
+          {isShell && onRunCommand && (
+            <button type="button" className="rich-run-btn" onClick={() => onRunCommand(code.trim())}>
+              ▶ تشغيل في الطرفية
+            </button>
+          )}
+          <button type="button" className="rich-copy-btn" onClick={copy}>
+            {copied ? 'تم النسخ ✓' : 'نسخ'}
+          </button>
+        </div>
       </div>
       <pre>
         <code>{code}</code>
@@ -22,7 +35,6 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-// Hajeen writes with Markdown marks (**bold**, `code`, fenced code blocks, lists).
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
   const pattern = /(\*\*([^*]+)\*\*|`([^`]+)`|\*([^*\s][^*]*)\*)/g;
@@ -41,7 +53,7 @@ function inline(text: string, key: string): ReactNode[] {
   return out;
 }
 
-export function Rich({ text }: { text: string }) {
+export function Rich({ text, onRunCommand }: { text: string; onRunCommand?: (cmd: string) => void }) {
   const blocks: ReactNode[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
   let codeFence: { lang: string; lines: string[] } | null = null;
@@ -58,7 +70,7 @@ export function Rich({ text }: { text: string }) {
     if (trimmed.startsWith('```')) {
       flushList();
       if (codeFence) {
-        blocks.push(<CodeBlock key={blocks.length} lang={codeFence.lang} code={codeFence.lines.join('\n')} />);
+        blocks.push(<CodeBlock key={blocks.length} lang={codeFence.lang} code={codeFence.lines.join('\n')} onRunCommand={onRunCommand} />);
         codeFence = null;
       } else {
         codeFence = { lang: trimmed.slice(3).trim(), lines: [] };
@@ -87,7 +99,7 @@ export function Rich({ text }: { text: string }) {
     else blocks.push(<p key={blocks.length}>{inline(line, `p${blocks.length}`)}</p>);
   }
   if (codeFence) {
-    blocks.push(<CodeBlock key={blocks.length} lang={codeFence.lang} code={codeFence.lines.join('\n')} />);
+    blocks.push(<CodeBlock key={blocks.length} lang={codeFence.lang} code={codeFence.lines.join('\n')} onRunCommand={onRunCommand} />);
   }
   flushList();
   return <Fragment>{blocks}</Fragment>;

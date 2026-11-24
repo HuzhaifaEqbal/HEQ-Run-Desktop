@@ -21,6 +21,7 @@ type HeqUser = {
 
 export type TonePreference = 'auto' | 'msa' | 'dialect';
 export type DefaultAgentMode = 'plan' | 'ask' | 'auto';
+export type ThemeMode = 'dark' | 'light';
 
 function buildHeqLinkSettingsUrl(rawUrl?: string, heqId?: string | null) {
   const base = (rawUrl || 'https://hajen-app.onrender.com/settings').trim();
@@ -46,6 +47,8 @@ type Props = {
   onToneChange: (tone: TonePreference) => void;
   defaultMode: DefaultAgentMode;
   onDefaultModeChange: (mode: DefaultAgentMode) => void;
+  theme: ThemeMode;
+  onThemeChange: (theme: ThemeMode) => void;
   onPlans: () => void;
   onSignOut: () => void;
   onSwitchAccount: () => void;
@@ -63,6 +66,8 @@ export function Account({
   onToneChange,
   defaultMode,
   onDefaultModeChange,
+  theme,
+  onThemeChange,
   onPlans,
   onSignOut,
   onSwitchAccount,
@@ -186,6 +191,32 @@ export function Account({
         </div>
 
         <div className="settings-rows">
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-row-title">المظهر (الثيم الرسمي)</div>
+              <div className="muted small">زجاجي أحادي اللون — بدّل بين الوضع الداكن (أسود) والوضع الفاتح (أبيض).</div>
+            </div>
+            <div className="track small" role="radiogroup" aria-label="المظهر">
+              {(
+                [
+                  ['dark', 'داكن (أسود)'],
+                  ['light', 'فاتح (أبيض)'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={theme === id}
+                  className={theme === id ? 'tab-raised' : ''}
+                  onClick={() => onThemeChange(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="settings-row">
             <div className="settings-row-info">
               <div className="settings-row-title">أسلوب الحديث في المحادثة</div>

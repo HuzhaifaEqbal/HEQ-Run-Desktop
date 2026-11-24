@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('heq', {
   pickAttachments: () => ipcRenderer.invoke('project:pickAttachments'),
   openPage: (relative) => ipcRenderer.invoke('project:openPage', relative),
   models: () => ipcRenderer.invoke('agent:models'),
+  stt: (payload) => ipcRenderer.invoke('agent:stt', payload),
+  tts: (payload) => ipcRenderer.invoke('agent:tts', payload),
   credits: () => ipcRenderer.invoke('credits:get'),
   syncHeqLink: () => ipcRenderer.invoke('heqlink:sync'),
   shareVideoToHeqLink: (relative, options) => ipcRenderer.invoke('heqlink:shareVideo', relative, options),
@@ -29,6 +31,8 @@ contextBridge.exposeInMainWorld('heq', {
   browserOpen: (url) => ipcRenderer.invoke('browser:open', url),
   browserShow: () => ipcRenderer.invoke('browser:show'),
   browserClose: () => ipcRenderer.invoke('browser:close'),
+  runTerminal: (command, cwd) => ipcRenderer.invoke('terminal:run', command, cwd),
+  abortTerminal: () => ipcRenderer.invoke('terminal:abort'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   send: (text, model, choice) => ipcRenderer.invoke('agent:send', text, model, choice),
   recipes: () => ipcRenderer.invoke('recipes:list'),
@@ -41,4 +45,5 @@ contextBridge.exposeInMainWorld('heq', {
   onAuthEvent: (listener) => ipcRenderer.on('auth:event', (event, payload) => listener(payload)),
   onAgent: (listener) => ipcRenderer.on('agent:event', (event, payload) => listener(payload)),
   onBrowser: (listener) => ipcRenderer.on('browser:state', (event, payload) => listener(payload)),
+  onTerminal: (listener) => ipcRenderer.on('terminal:event', (event, payload) => listener(payload)),
 });

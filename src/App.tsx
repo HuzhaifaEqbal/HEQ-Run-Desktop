@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
 import { Rich } from './Rich';
-import { Account, type TonePreference } from './Account';
+import { Account, type ThemeMode, type TonePreference } from './Account';
 import { History } from './History';
 import { CreditSymbol, PlanBadge } from './CreditSymbol';
 import type { PlanTier } from './brand/creditEngine';
@@ -78,6 +78,15 @@ type ModelId = 'auto' | 'pro' | 'hybrid' | 'lite';
 type AgentMode = 'plan' | 'ask' | 'auto';
 type InspectorTab = 'browser' | 'tasks' | 'terminal' | 'code' | 'preview';
 type BrowserState = { open: boolean; url: string; title: string; loading: boolean; consoleCount: number; screenshot?: string };
+type ManualTerminalEntry = {
+  id: string;
+  command: string;
+  output: string;
+  state: 'running' | 'done' | 'failed';
+  exitCode?: number;
+  durationMs?: number;
+  source: 'user';
+};
 type RoutedInfo = { tier?: string; reason?: string; provider?: string };
 type DiffInfo = { added: number; removed: number; lineStart?: number; preview?: string };
 
@@ -160,6 +169,8 @@ declare global {
       pickAttachments?: () => Promise<AttachmentItem[]>;
       openPage: (relative: string) => Promise<unknown>;
       models: () => Promise<Models | null>;
+      stt?: (payload: { audioBase64: string; mimeType: string }) => Promise<{ ok: boolean; text?: string; error?: string }>;
+      tts?: (payload: { text: string; voice?: string }) => Promise<{ ok: boolean; mimeType?: string; audioBase64?: string; error?: string }>;
       credits: () => Promise<any>;
       syncHeqLink: () => Promise<{ ok: boolean; status?: Status; error?: string }>;
       shareVideoToHeqLink: (
@@ -173,6 +184,8 @@ declare global {
       browserOpen?: (url: string) => Promise<{ ok: boolean; url?: string; title?: string; error?: string }>;
       browserShow?: () => Promise<{ open: boolean }>;
       browserClose?: () => Promise<{ open: boolean }>;
+      runTerminal?: (command: string, cwd?: string) => Promise<{ ok: boolean; id?: string; error?: string }>;
+      abortTerminal?: () => Promise<any>;
       openExternal: (url: string) => Promise<unknown>;
       send: (text: string, model: ModelId, choice?: { mode: AgentMode; tone?: TonePreference; recipe?: string; attachments?: AttachmentItem[] }) => Promise<void>;
       recipes: () => Promise<Recipe[]>;
@@ -185,6 +198,7 @@ declare global {
       onAuthEvent: (listener: (event: { type: 'started' | 'cancelled' | 'expired'; code?: string }) => void) => void;
       onAgent: (listener: (event: any) => void) => void;
       onBrowser?: (listener: (state: BrowserState) => void) => void;
+      onTerminal?: (listener: (event: any) => void) => void;
     };
   }
 }
@@ -350,6 +364,10 @@ const ICONS = {
   tasks: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   attach: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',
   image: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8.5 8.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM20 15l-5-5L5 20',
+  sun: 'M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+  mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8',
+  volume: 'M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14',
 };
 
 function toolIconPath(name: string): string {
@@ -926,12 +944,21 @@ export function App() {
   const [models, setModels] = useState<Models | null>(null);
   const [model, setModel] = useState<ModelId>(() => rememberedStr('agent.model', 'auto', ['auto', 'pro', 'hybrid', 'lite'] as const));
   const [tone, setTone] = useState<TonePreference>(() => rememberedStr('agent.tone', 'auto', ['auto', 'msa', 'dialect'] as const));
+  const [theme, setTheme] = useState<ThemeMode>(() => rememberedStr('ui.theme', 'dark', ['dark', 'light'] as const));
   const [page, setPage] = useState<Page>('chat');
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
   const [showInspector, setShowInspector] = useState(() => remembered('panel.preview', true));
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('browser');
   const [browserState, setBrowserState] = useState<BrowserState>({ open: false, url: '', title: '', loading: false, consoleCount: 0, screenshot: '' });
   const [browserUrlInput, setBrowserUrlInput] = useState('http://localhost:3000');
+  const [manualTerms, setManualTerms] = useState<ManualTerminalEntry[]>([]);
+  const [termInput, setTermInput] = useState('');
+  const [termRunning, setTermRunning] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [fileQuery, setFileQuery] = useState('');
   const [activeFile, setActiveFile] = useState<{ path: string; content: string; error?: string } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
@@ -1019,6 +1046,36 @@ export function App() {
     window.heq.onBrowser?.((next) => {
       setBrowserState((prev) => ({ ...prev, ...next }));
       if (next.url) setBrowserUrlInput(next.url);
+    });
+    window.heq.onTerminal?.((ev) => {
+      if (ev.type === 'start') {
+        setTermRunning(true);
+        setManualTerms((list) => [...list, { id: ev.id, command: ev.command, output: '', state: 'running', source: 'user' }]);
+      } else if (ev.type === 'chunk') {
+        setManualTerms((list) =>
+          list.map((item) => (item.id === ev.id ? { ...item, output: ((item.output || '') + String(ev.chunk || '')).slice(-14_000) } : item))
+        );
+      } else if (ev.type === 'done') {
+        setTermRunning(false);
+        setManualTerms((list) =>
+          list.map((item) =>
+            item.id === ev.id
+              ? {
+                  ...item,
+                  state: ev.result?.ok === false ? 'failed' : 'done',
+                  exitCode: typeof ev.result?.exitCode === 'number' ? ev.result.exitCode : 0,
+                  durationMs: ev.result?.durationMs,
+                  output: ev.result?.output ?? item.output,
+                }
+              : item
+          )
+        );
+      } else if (ev.type === 'error') {
+        setTermRunning(false);
+        setManualTerms((list) =>
+          list.map((item) => (item.id === ev.id ? { ...item, state: 'failed', exitCode: 1, output: item.output ? `${item.output}\n${ev.error}` : ev.error } : item))
+        );
+      }
     });
     window.heq.onAgent((event) => {
       const patch = (id: string, change: (step: ToolStepData) => Partial<ToolStepData>) =>
@@ -1138,6 +1195,10 @@ export function App() {
   useEffect(() => { rememberStr('agent.mode', mode); }, [mode]);
   useEffect(() => { rememberStr('agent.model', model); }, [model]);
   useEffect(() => { rememberStr('agent.tone', tone); }, [tone]);
+  useEffect(() => {
+    rememberStr('ui.theme', theme);
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
   useEffect(() => { remember('panel.files', showFiles); }, [showFiles]);
   useEffect(() => { remember('panel.preview', showInspector); }, [showInspector]);
 
@@ -1152,6 +1213,8 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const p = params.get('page');
     if (p === 'account' || p === 'plans' || p === 'history') setPage(p);
+    const tParam = params.get('theme');
+    if (tParam === 'light' || tParam === 'dark') setTheme(tParam);
     if (params.get('demo') === '1') {
       const t = setTimeout(() => {
         setSteps([{ kind: 'user', text: 'طوّر طبقة التوجيه الهجين في المشروع وشغّل اختبارات التحقق والبناء عبر الطرفية.' }]);
@@ -1215,6 +1278,81 @@ export function App() {
       return;
     }
     fileInputRef.current?.click();
+  };
+
+  const runInTerminal = (command: string) => {
+    const clean = String(command || '').trim();
+    if (!clean) return;
+    setInspectorTab('terminal');
+    setShowInspector(true);
+    void window.heq.runTerminal?.(clean);
+  };
+
+  const toggleVoiceInput = async () => {
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
+      const rec = new MediaRecorder(stream, { mimeType });
+      const chunks: BlobPart[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: mimeType });
+        setTranscribing(true);
+        const base64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = String(reader.result || '');
+            resolve(raw.includes(',') ? raw.slice(raw.indexOf(',') + 1) : '');
+          };
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+        if (base64 && window.heq.stt) {
+          const res = await window.heq.stt({ audioBase64: base64, mimeType });
+          if (res?.ok && res.text) {
+            setInput((prev) => (prev ? `${prev} ${res.text}` : res.text!));
+          }
+        }
+        setTranscribing(false);
+      };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      setRecording(false);
+      setTranscribing(false);
+    }
+  };
+
+  const speakMessage = async (idx: number, text: string) => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (speakingIdx === idx) {
+      setSpeakingIdx(null);
+      return;
+    }
+    if (!window.heq.tts) return;
+    setSpeakingIdx(idx);
+    const res = await window.heq.tts({ text });
+    if (res?.ok && res.audioBase64) {
+      const audio = new Audio(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
+      audioRef.current = audio;
+      audio.onended = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+      audio.onerror = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+      void audio.play().catch(() => setSpeakingIdx(null));
+    } else {
+      setSpeakingIdx(null);
+    }
   };
 
   const formatBytes = (bytes?: number) => {
@@ -1356,6 +1494,16 @@ export function App() {
             </button>
           )}
 
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? 'التبديل إلى الوضع الفاتح (أبيض)' : 'التبديل إلى الوضع الداكن (أسود)'}
+            aria-label="تبديل المظهر"
+          >
+            <Icon d={theme === 'dark' ? ICONS.sun : ICONS.moon} size={16} />
+          </button>
+
           <Menu label={<span className="credit-chip"><CreditSymbol state={total && left <= total * 0.2 ? 'low' : 'idle'} size={24} /><span dir="ltr">{left}</span></span>}>
             {() => (
               <div className="usage-menu">
@@ -1485,6 +1633,8 @@ export function App() {
           onToneChange={setTone}
           defaultMode={mode}
           onDefaultModeChange={setMode}
+          theme={theme}
+          onThemeChange={setTheme}
           onPlans={() => setPage('plans')}
           onSignOut={() => void window.heq.signOut().then(setStatus)}
           onSwitchAccount={() => void window.heq.switchAccount()}
@@ -1612,6 +1762,15 @@ export function App() {
                             {step.routed.tier === 'pro' ? 'عميق' : step.routed.tier === 'hybrid' ? 'هجين متقدم' : 'سريع'}
                           </span>
                         )}
+                        <button
+                          type="button"
+                          className={`tts-mini-btn ${speakingIdx === index ? 'active' : ''}`}
+                          onClick={() => void speakMessage(index, step.text)}
+                          title={speakingIdx === index ? 'إيقاف الصوت' : 'استماع للرد صوتياً'}
+                        >
+                          <Icon d={ICONS.volume} size={12} />
+                          <span>{speakingIdx === index ? 'إيقاف' : 'استماع'}</span>
+                        </button>
                       </div>
                     )}
                     {step.kind === 'user' && step.attachments && step.attachments.length > 0 && (
@@ -1627,7 +1786,7 @@ export function App() {
                         )}
                       </div>
                     )}
-                    {step.kind === 'user' ? step.text : <Rich text={step.text} />}
+                    {step.kind === 'user' ? step.text : <Rich text={step.text} onRunCommand={runInTerminal} />}
                   </div>
                 )
               )}
@@ -1773,16 +1932,12 @@ export function App() {
                 return (
                   <div className="hajeen-live-presence">
                     <div className="hajeen-orb-stage">
-                      <CoreOrb mode={mood} size={60} />
+                      <CoreOrb mode={mood} size={64} />
                     </div>
                     <div className="hajeen-live-copy">
                       <div className="hajeen-live-verb">{liveVerb}</div>
                       {liveSub && <code className="hajeen-live-sub">{liveSub}</code>}
                     </div>
-                    <button type="button" className="live-stop-btn" onClick={() => window.heq.abort?.()}>
-                      <Icon d={ICONS.stop} size={11} />
-                      <span>إيقاف</span>
-                    </button>
                   </div>
                 );
               })()}
@@ -1939,6 +2094,16 @@ export function App() {
                       <Icon d={ICONS.attach} size={14} />
                     </button>
 
+                    <button
+                      type="button"
+                      className={`composer-tool-btn ${recording ? 'recording' : ''}`}
+                      onClick={() => void toggleVoiceInput()}
+                      disabled={transcribing}
+                      title={recording ? 'إيقاف التسجيل الصوتي' : transcribing ? 'جارٍ تحويل الصوت إلى نص…' : 'إدخال صوتي (تحدّث مع هجين)'}
+                    >
+                      <Icon d={ICONS.mic} size={14} />
+                    </button>
+
                     <Menu
                       up
                       alignStart
@@ -2032,7 +2197,7 @@ export function App() {
                     [
                       ['browser', 'المتصفح', ICONS.globe, browserState.open ? 1 : 0],
                       ['tasks', 'المهام', ICONS.tasks, allTools.length],
-                      ['terminal', 'الطرفية', ICONS.terminal, terminalTools.length],
+                      ['terminal', 'الطرفية', ICONS.terminal, terminalTools.length + manualTerms.length],
                       ['code', 'الكود', ICONS.code, activeFile ? 1 : 0],
                       ['preview', 'المعاينة', ICONS.play, site || video ? 1 : 0],
                     ] as const
@@ -2169,30 +2334,86 @@ export function App() {
                 )}
 
                 {inspectorTab === 'terminal' && (
-                  <div className="terminal-pane" dir="ltr">
-                    {terminalTools.length === 0 ? (
-                      <div className="empty-pane" dir="rtl">
-                        <Icon d={ICONS.terminal} size={26} />
-                        <p>عندما يشغّل هجين أوامر في الطرفية، سيظهر البث الحي للمخرجات هنا.</p>
-                      </div>
-                    ) : (
-                      terminalTools.map((step) => (
-                        <div key={step.id} className={`term-session ${step.state}`}>
-                          <div className="term-session-head">
-                            <span className="term-prompt">$</span>
-                            <span className="term-cmd">{String(step.args.command || '')}</span>
-                            {step.state === 'running' ? (
-                              <span className="state-chip running">RUNNING</span>
-                            ) : (
-                              <span className={`exit-pill ${step.exitCode === 0 ? 'ok' : 'bad'}`}>
-                                {step.exitCode === 0 ? '✓ 0' : `✕ ${step.exitCode ?? 1}`}
-                              </span>
-                            )}
-                          </div>
-                          <pre className="term-session-out">{step.output || (step.state === 'running' ? '…' : '(no output)')}</pre>
+                  <div className="terminal-wrap">
+                    <div className="terminal-pane" dir="ltr">
+                      {terminalTools.length === 0 && manualTerms.length === 0 ? (
+                        <div className="empty-pane" dir="rtl">
+                          <Icon d={ICONS.terminal} size={26} />
+                          <p>اكتب أي أمر بالأسفل لتشغيله مباشرة داخل مجلد مشروعك، أو اضغط «تشغيل في الطرفية» بجانب أي أمر يقترحه هجين.</p>
                         </div>
-                      ))
-                    )}
+                      ) : (
+                        <>
+                          {terminalTools.map((step) => (
+                            <div key={step.id} className={`term-session ${step.state}`}>
+                              <div className="term-session-head">
+                                <span className="term-prompt">$</span>
+                                <span className="term-cmd">{String(step.args.command || '')}</span>
+                                <span className="term-src-tag" dir="rtl">هجين</span>
+                                {step.state === 'running' ? (
+                                  <span className="state-chip running">RUNNING</span>
+                                ) : (
+                                  <span className={`exit-pill ${step.exitCode === 0 ? 'ok' : 'bad'}`}>
+                                    {step.exitCode === 0 ? '✓ 0' : `✕ ${step.exitCode ?? 1}`}
+                                  </span>
+                                )}
+                              </div>
+                              <pre className="term-session-out">{step.output || (step.state === 'running' ? '…' : '(no output)')}</pre>
+                            </div>
+                          ))}
+                          {manualTerms.map((entry) => (
+                            <div key={entry.id} className={`term-session ${entry.state}`}>
+                              <div className="term-session-head">
+                                <span className="term-prompt">$</span>
+                                <span className="term-cmd">{entry.command}</span>
+                                {entry.state === 'running' ? (
+                                  <span className="state-chip running">RUNNING</span>
+                                ) : (
+                                  <span className={`exit-pill ${entry.exitCode === 0 ? 'ok' : 'bad'}`}>
+                                    {entry.exitCode === 0 ? '✓ 0' : `✕ ${entry.exitCode ?? 1}`}
+                                  </span>
+                                )}
+                              </div>
+                              <pre className="term-session-out">{entry.output || (entry.state === 'running' ? '…' : '(no output)')}</pre>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+
+                    <form
+                      className="term-input-bar"
+                      dir="ltr"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const cmd = termInput.trim();
+                        if (!cmd || termRunning) return;
+                        setTermInput('');
+                        runInTerminal(cmd);
+                      }}
+                    >
+                      <span className="term-prompt">$</span>
+                      <input
+                        className="term-cmd-input"
+                        value={termInput}
+                        onChange={(e) => setTermInput(e.target.value)}
+                        placeholder="npm run dev, git status, node ..."
+                        disabled={termRunning}
+                      />
+                      {termRunning ? (
+                        <button type="button" className="btn-ghost compact-btn danger-text" dir="rtl" onClick={() => window.heq.abortTerminal?.()}>
+                          إيقاف
+                        </button>
+                      ) : (
+                        <button type="submit" className="btn-primary compact-primary" dir="rtl" disabled={!termInput.trim()}>
+                          تشغيل
+                        </button>
+                      )}
+                      {manualTerms.length > 0 && !termRunning && (
+                        <button type="button" className="btn-ghost compact-btn" dir="rtl" onClick={() => setManualTerms([])}>
+                          مسح
+                        </button>
+                      )}
+                    </form>
                   </div>
                 )}
 
