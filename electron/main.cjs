@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Readable } = require('node:stream');
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, session: electronSession, shell } = require('electron');
 const { SERVER, MOTION_DIR } = require('./config.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
 const { inside, listFiles, runTool } = require('./tools.cjs');
@@ -139,6 +139,12 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadToken();
+  electronSession.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    if (permission === 'media' || permission === 'audioCapture' || permission === 'clipboard-read') {
+      return callback(true);
+    }
+    callback(false);
+  });
   setBrowserStateListener((payload) => send('browser:state', payload));
   ipcMain.handle('browser:open', (event, url) => browserOpen({ url }).then((r) => ({ ok: true, url: r.url, title: r.title })).catch((e) => ({ ok: false, error: e?.message || 'تعذر فتح الرابط' })));
   ipcMain.handle('browser:show', () => showBrowserWindow());

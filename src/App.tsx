@@ -1335,7 +1335,11 @@ export function App() {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : 'audio/ogg';
       const rec = new MediaRecorder(stream, { mimeType });
       const chunks: BlobPart[] = [];
       rec.ondataavailable = (e) => {
@@ -1343,7 +1347,12 @@ export function App() {
       };
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: mimeType });
+        const baseMime = mimeType.split(';')[0];
+        const blob = new Blob(chunks, { type: baseMime });
+        if (blob.size < 400) {
+          setTranscribing(false);
+          return;
+        }
         setTranscribing(true);
         const base64 = await new Promise<string>((resolve) => {
           const reader = new FileReader();
@@ -1355,9 +1364,11 @@ export function App() {
           reader.readAsDataURL(blob);
         });
         if (base64 && window.heq.stt) {
-          const res = await window.heq.stt({ audioBase64: base64, mimeType });
+          const res = await window.heq.stt({ audioBase64: base64, mimeType: baseMime });
           if (res?.ok && res.text) {
             setInput((prev) => (prev ? `${prev} ${res.text}` : res.text!));
+          } else {
+            setSteps((list) => [...list, { kind: 'notice', text: res?.error || 'تعذر تحويل الصوت إلى نص. حاول التحدث بوضوح مجدداً.' }]);
           }
         }
         setTranscribing(false);
@@ -1368,6 +1379,7 @@ export function App() {
     } catch {
       setRecording(false);
       setTranscribing(false);
+      setSteps((list) => [...list, { kind: 'notice', text: 'تعذر الوصول إلى الميكروفون على هذا الجهاز. تحقق من صلاحيات الصوت في النظام.' }]);
     }
   };
 
@@ -1376,22 +1388,65 @@ export function App() {
       audioRef.current.pause();
       audioRef.current = null;
     }
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
     if (speakingIdx === idx) {
       setSpeakingIdx(null);
       return;
     }
-    if (!window.heq.tts) return;
+    const cleanText = text
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/[`*_#>-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 1200);
+    if (!cleanText) return;
+
+    const fallbackLocalSpeech = () => {
+      try {
+        if (!('speechSynthesis' in window)) {
+          setSpeakingIdx(null);
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(cleanText);
+        utter.lang = /[\u0600-\u06FF]/.test(cleanText) ? 'ar-SA' : 'en-US';
+        utter.onend = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+        utter.onerror = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setSpeakingIdx(null);
+      }
+    };
+
     setSpeakingIdx(idx);
-    const res = await window.heq.tts({ text });
-    if (res?.ok && res.audioBase64) {
-      const audio = new Audio(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
-      audioRef.current = audio;
-      audio.onended = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
-      audio.onerror = () => setSpeakingIdx((cur) => (cur === idx ? null : cur));
-      void audio.play().catch(() => setSpeakingIdx(null));
-    } else {
-      setSpeakingIdx(null);
+    if (window.heq.tts) {
+      const res = await window.heq.tts({ text: cleanText });
+      if (res?.ok && res.audioBase64) {
+        try {
+          const bin = atob(res.audioBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const url = URL.createObjectURL(new Blob([bytes], { type: res.mimeType || 'audio/wav' }));
+          const audio = new Audio(url);
+          audioRef.current = audio;
+          audio.onended = () => {
+            URL.revokeObjectURL(url);
+            setSpeakingIdx((cur) => (cur === idx ? null : cur));
+          };
+          audio.onerror = () => {
+            URL.revokeObjectURL(url);
+            fallbackLocalSpeech();
+          };
+          await audio.play();
+          return;
+        } catch {
+          fallbackLocalSpeech();
+          return;
+        }
+      }
     }
+    fallbackLocalSpeech();
   };
 
   const formatBytes = (bytes?: number) => {
