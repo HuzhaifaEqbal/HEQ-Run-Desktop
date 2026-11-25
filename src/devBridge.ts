@@ -158,6 +158,21 @@ export function installDevBridgeIfNeeded() {
     emitAgent({ type: 'stage', id: id5, text: 'يقرأ المتصفح ويفحص عناصر الصفحة…' });
   };
 
+  // Shows the HEQ Link publish confirmation card for visual testing: run __heqDevPublish() in the console.
+  (window as any).__heqDevPublish = () => {
+    emitAgent({ type: 'text', text: 'جهّزت منشوراً عن الفيديو الجديد على HEQ Link، راجعه وأكّد النشر.' });
+    emitAgent({
+      type: 'confirm_publish',
+      draft: {
+        id: 'demo-publish',
+        kind: 'video',
+        content: 'بتسمع التلاوة وبتضيع وين وصل القارئ؟ 📖\nبـHEQ Werdk الآية اللي عم تنقرأ بتنظلل قدامك، آية بآية 🤍',
+        image_paths: [],
+        video_path: 'renders/launch-demo.mp4',
+      },
+    });
+  };
+
   (window as any).heq = {
     status: async () => ({
       signedIn: true,
@@ -197,6 +212,7 @@ export function installDevBridgeIfNeeded() {
     models: async () => ({
       plan: 'pro',
       limits: { context: 128000, session: 1000000 },
+      heqLinkPublish: { remainingToday: 4, dailyLimit: 5, scheduleMode: 'manual' },
       models: [
         { id: 'auto', name: 'HEQ Auto', badge: 'تلقائي ذكي', description: 'يوازن تلقائياً بين السرعة والعمق حسب طبيعة المهمة وحجم المشروع', available: true },
         { id: 'pro', name: 'HEQ Pro', badge: 'عميق', description: 'تحليل أعمق للبرمجة المعقدة، أوامر الطرفية، والتخطيط المعماري الدقيق', available: true },

@@ -250,7 +250,32 @@ function normalizeWindowsPowerShellCommand(cmd) {
   return out;
 }
 
-function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, { onOutput = () => undefined, signal = null } = {}) {
+// Long-running servers (dev servers, http.server, node listen) never exit. Waiting for them froze the chat,
+// so they run in the background: the call returns as soon as the server says it is ready (or after a few seconds),
+// the process keeps running, and every background process is stopped when the app quits.
+const backgroundProcs = new Map();
+const LOOKS_LIKE_SERVER =
+  /(\bhttp\.server\b|\.listen\s*\(|\b(npm|pnpm|yarn)\s+(run\s+)?(dev|start|serve|preview)\b|\bnpx\s+(vite|serve|http-server|live-server|next)\b|\bvite(\s|$)|\bnext\s+dev\b|\bhttp-server\b|\blive-server\b|\bStart-Process\b)/i;
+const READY_LINE = /(listening|running on|server running|local:\s*http|ready in|serving|started server|http:\/\/(localhost|127\.0\.0\.1):\d+)/i;
+
+// On Windows, killing powershell.exe leaves what it started (node, python, a server) running and holding the
+// output pipes, so the command never "closes" and Stop does nothing. Kill the whole tree instead.
+function killTree(child) {
+  if (!child || child.exitCode !== null || child.killed) return;
+  try {
+    if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    else child.kill('SIGTERM');
+  } catch {}
+}
+
+function stopBackgroundProcesses() {
+  for (const [, proc] of backgroundProcs) killTree(proc.child);
+  backgroundProcs.clear();
+}
+
+function runShellCommand(project, { command, cwd = '', timeout_seconds = 90, background = undefined }, { onOutput = () => undefined, signal = null } = {}) {
+  const wantsBackground = background === true || (background !== false && LOOKS_LIKE_SERVER.test(String(command || '')));
+  if (wantsBackground) return runInBackground(project, { command, cwd }, { onOutput });
   return new Promise((resolve, reject) => {
     const rawCmd = String(command || '').trim();
     if (!rawCmd) return reject(plain('الأمر فارغ ولا يمكن تشغيله.', 'empty_command'));
@@ -282,6 +307,7 @@ function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, {
     let combined = '';
     let timedOut = false;
     let aborted = false;
+    let settled = false;
 
     const pushChunk = (buf) => {
       const text = buf.toString('utf8');
@@ -292,14 +318,34 @@ function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, {
     child.stdout.on('data', pushChunk);
     child.stderr.on('data', pushChunk);
 
+    const result = (code) => ({
+      command: rawCmd,
+      exitCode: typeof code === 'number' ? code : -1,
+      ok: code === 0 && !timedOut,
+      timedOut,
+      durationMs: Date.now() - started,
+      output: combined.trim().slice(-12_000) || '(لا توجد مخرجات)',
+    });
+
+    // Timeout and Stop answer at once: the tree is killed and nobody waits for pipes a leftover child still holds.
     const timer = setTimeout(() => {
       timedOut = true;
-      try { child.kill('SIGTERM'); } catch {}
+      killTree(child);
+      if (!settled) {
+        settled = true;
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve({ ...result(-1), note: 'Stopped after the timeout. For a server or watcher use background: true.' });
+      }
     }, timeoutMs);
 
     const onAbort = () => {
       aborted = true;
-      try { child.kill('SIGTERM'); } catch {}
+      killTree(child);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(plain('تم إيقاف الأمر بناءً على طلبك.', combined.slice(-2000)));
+      }
     };
     if (signal) {
       if (signal.aborted) onAbort();
@@ -309,25 +355,78 @@ function runShellCommand(project, { command, cwd = '', timeout_seconds = 90 }, {
     child.on('error', (err) => {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
+      if (settled) return;
+      settled = true;
       reject(plain('تعذر تشغيل الأمر في الطرفية.', err.message));
     });
 
     child.on('close', (code) => {
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
-      const durationMs = Date.now() - started;
+      if (settled) return;
+      settled = true;
       if (aborted) {
         return reject(plain('تم إيقاف الأمر بناءً على طلبك.', combined.slice(-2000)));
       }
+      resolve(result(code));
+    });
+  });
+}
+
+function runInBackground(project, { command, cwd = '' }, { onOutput = () => undefined } = {}) {
+  return new Promise((resolve, reject) => {
+    const rawCmd = String(command || '').trim();
+    if (!rawCmd) return reject(plain('الأمر فارغ ولا يمكن تشغيله.', 'empty_command'));
+    const workDir = cwd ? inside(project, cwd) : path.resolve(project);
+    if (!fs.existsSync(workDir)) return reject(plain(`مجلد العمل غير موجود: ${cwd}`, 'missing_cwd'));
+    const isWin = process.platform === 'win32';
+    const execCmd = isWin ? normalizeWindowsPowerShellCommand(rawCmd) : rawCmd;
+    const child = spawn(isWin ? 'powershell.exe' : '/bin/sh', isWin ? ['-NoProfile', '-NonInteractive', '-Command', execCmd] : ['-c', execCmd], {
+      cwd: workDir,
+      env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+      windowsHide: true,
+    });
+    const id = `bg-${backgroundProcs.size + 1}-${Date.now().toString(36)}`;
+    backgroundProcs.set(id, { child, command: rawCmd });
+    let output = '';
+    let done = false;
+    const finish = (extra = {}) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       resolve({
         command: rawCmd,
-        exitCode: typeof code === 'number' ? code : -1,
-        ok: code === 0 && !timedOut,
-        timedOut,
-        durationMs,
-        output: combined.trim().slice(-12_000) || '(لا توجد مخرجات)',
+        background: true,
+        id,
+        running: child.exitCode === null,
+        ok: child.exitCode === null || child.exitCode === 0,
+        output: output.trim().slice(-6000) || '(لا توجد مخرجات بعد)',
+        note: 'The process keeps running in the background and stops when the app quits. For a static HTML page prefer preview_site; no server is needed.',
+        ...extra,
       });
+    };
+    const onData = (buf) => {
+      const text = buf.toString('utf8');
+      output = (output + text).slice(-20_000);
+      onOutput(text);
+      if (READY_LINE.test(text)) setTimeout(() => finish({ ready: true }), 300);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', (err) => {
+      backgroundProcs.delete(id);
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        reject(plain('تعذر تشغيل الأمر في الطرفية.', err.message));
+      }
     });
+    child.on('close', (code) => {
+      backgroundProcs.delete(id);
+      finish({ running: false, exitCode: code, ok: code === 0 });
+    });
+    // No ready line after a few seconds: return anyway so the chat never freezes.
+    const timer = setTimeout(() => finish({ ready: false }), 8000);
   });
 }
 
@@ -735,4 +834,4 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
   throw new Error(`Unknown tool ${name}.`);
 }
 
-module.exports = { listFiles, runTool, inside, classifyCommandRisk, findFiles, grepSearch };
+module.exports = { listFiles, runTool, inside, classifyCommandRisk, findFiles, grepSearch, stopBackgroundProcesses };

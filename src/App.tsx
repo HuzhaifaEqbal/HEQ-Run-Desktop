@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
+import { LiveVoice } from './LiveVoice';
+import { FileTree } from './FileTree';
+import { QuickStartCards } from './QuickStarts';
 import { Rich } from './Rich';
 import { Account, type ThemeMode, type TonePreference } from './Account';
 import { History } from './History';
@@ -82,7 +85,8 @@ type Project = { dir: string; name: string; files: FileItem[] };
 type ModelId = 'auto' | 'pro' | 'hybrid' | 'lite';
 type AgentMode = 'plan' | 'ask' | 'auto';
 type InspectorTab = 'browser' | 'tasks' | 'terminal' | 'code' | 'preview';
-type BrowserState = { open: boolean; url: string; title: string; loading: boolean; consoleCount: number; screenshot?: string };
+type BrowserState = { open: boolean; url: string; title: string; loading: boolean; consoleCount: number; screenshot?: string; agentActive?: boolean };
+type PickedElement = { ok: boolean; cancelled?: boolean; error?: string; selector?: string; tag?: string; text?: string; html?: string; url?: string };
 type ManualTerminalEntry = {
   id: string;
   command: string;
@@ -176,6 +180,12 @@ declare global {
       models: () => Promise<Models | null>;
       stt?: (payload: { audioBase64: string; mimeType: string }) => Promise<{ ok: boolean; text?: string; error?: string }>;
       tts?: (payload: { text: string; voice?: string }) => Promise<{ ok: boolean; mimeType?: string; audioBase64?: string; error?: string; retryAfterSeconds?: number }>;
+      live?: (payload: {
+        event: 'utterance' | 'agent_done' | 'agent_progress';
+        utterance?: string;
+        history?: { role: 'user' | 'model'; text: string }[];
+        agent?: { running: boolean; task: string; recent: string[]; final: string };
+      }) => Promise<{ ok: boolean; say?: string; action?: 'none' | 'dispatch' | 'stop'; task?: string; error?: string }>;
       credits: () => Promise<any>;
       syncHeqLink: () => Promise<{ ok: boolean; status?: Status; error?: string }>;
       shareVideoToHeqLink: (
@@ -189,6 +199,7 @@ declare global {
       browserOpen?: (url: string) => Promise<{ ok: boolean; url?: string; title?: string; error?: string }>;
       browserShow?: () => Promise<{ open: boolean }>;
       browserClose?: () => Promise<{ open: boolean }>;
+      browserPick?: () => Promise<PickedElement>;
       runTerminal?: (command: string, cwd?: string) => Promise<{ ok: boolean; id?: string; error?: string }>;
       abortTerminal?: () => Promise<any>;
       openExternal: (url: string) => Promise<unknown>;
@@ -377,6 +388,11 @@ const ICONS = {
   volume: 'M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14',
   copy: 'M9 9h10v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  calendar: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM16 2v4M8 2v4M4 10h16',
+  wrench: 'M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
+  target: 'M12 2v4M12 18v4M2 12h4M18 12h4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  waves: 'M2 12h2M6 8v8M10 5v14M14 8v8M18 10v4M22 12h0',
+  paperPlane: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
 };
 
 function toolIconPath(name: string): string {
@@ -523,6 +539,30 @@ function DiffPreview({ preview }: { preview: string }) {
       })}
     </div>
   );
+}
+
+// One request can produce several messages (plan, progress, summary). Listen/Copy belong once, under the
+// last message of the request — not under every message — and only once Hajeen has finished it.
+function requestBounds(steps: Step[], index: number) {
+  let start = index;
+  while (start > 0 && steps[start - 1].kind !== 'user') start--;
+  let end = index;
+  while (end + 1 < steps.length && steps[end + 1].kind !== 'user') end++;
+  return { start, end };
+}
+function isRequestEnd(steps: Step[], index: number, working: boolean) {
+  const { end } = requestBounds(steps, index);
+  if (working && end === steps.length - 1) return false;
+  for (let i = index + 1; i <= end; i++) if (steps[i].kind === 'text') return false;
+  return true;
+}
+function requestText(steps: Step[], index: number) {
+  const { start } = requestBounds(steps, index);
+  return steps
+    .slice(start, index + 1)
+    .filter((s) => s.kind === 'text')
+    .map((s) => ('text' in s ? String(s.text) : ''))
+    .join('\n\n');
 }
 
 function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: ToolStepData; onOpenFile?: (p: string) => void; onOpenTerminal?: () => void; onOpenBrowser?: () => void }) {
@@ -956,13 +996,6 @@ function DesktopShareToHeqLink({ videoPath, user }: { videoPath: string; user?: 
   );
 }
 
-const QUICK_STARTS = [
-  { icon: ICONS.terminal, title: 'طرفية واختبارات', desc: 'فحص المشروع وتشغيل الأوامر وإصلاح الأخطاء تلقائياً', prompt: 'افحص بنية المشروع الحالي وشغّل فحص الأنواع والاختبارات عبر الطرفية.' },
-  { icon: ICONS.code, title: 'برمجة وتطوير ميزة', desc: 'كتابة كود نظيف مع عرض الفروقات (Diff) قبل وبعد', prompt: 'حلّل الكود في هذا المشروع واقترح خطة تحسين معمارية ثم طبّقها خطوة بخطوة.' },
-  { icon: ICONS.globe, title: 'موقع ويب بمعاينة حية', desc: 'تصميم وبناء صفحة حديثة متجاوبة ومعاينتها مباشرة', prompt: 'ابنِ صفحة هبوط عصرية لمنتج تقني باللغة العربية مع معاينة حية.' },
-  { icon: ICONS.play, title: 'فيديو لايت موشن', desc: 'كتابة النص وتخطيط المشاهد والتصدير محلياً مجاناً', prompt: 'أنشئ فيديو لايت موشن تعريفي مدته 30 ثانية بفكرة مبتكرة.' },
-];
-
 export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [project, setProject] = useState<Project | null>(null);
@@ -1003,6 +1036,11 @@ export function App() {
   const [steps, setSteps] = useState<Step[]>([]);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
+  // Live voice conversation (LiveVoice.tsx)
+  const [liveOn, setLiveOn] = useState(false);
+  // Browser element picker ("حدّد جزءاً لتعديله")
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState('');
   const [mode, setMode] = useState<AgentMode>(() => rememberedStr('agent.mode', 'ask', ['plan', 'ask', 'auto'] as const));
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
@@ -1990,56 +2028,36 @@ export function App() {
             <>
               <aside className="side glass" style={{ width: filesWidth }}>
                 <div className="panel-head">
-                  <div className="panel-title-group">
-                    <Icon d={ICONS.folder} size={14} />
-                    <span className="label">المشروع</span>
-                  </div>
+                  <span className="panel-title">المشروع</span>
                   <button className="icon-button small" onClick={() => setShowFiles(false)} title="إغلاق اللوحة">
                     <Icon d={ICONS.close} size={13} />
                   </button>
                 </div>
 
+                {/* Project card: name, where it lives, and a quiet way to switch */}
                 <button
-                  className="btn-ghost project"
+                  type="button"
+                  className="project-card"
                   onClick={() => window.heq.chooseProject().then((p) => (setProject(p), newChat(), setVideo(''), setActiveFile(null)))}
-                  title={project?.dir}
+                  title={`${project?.dir || ''}\nاضغط لاختيار مجلد آخر`}
                 >
-                  <span className="project-name-text">{project?.name || 'اختر مجلداً…'}</span>
-                  <span className="muted small project-change-lbl">تغيير</span>
+                  <span className="project-card-icon">
+                    <Icon d={ICONS.folder} size={16} />
+                  </span>
+                  <span className="project-card-text">
+                    <b>{project?.name || 'اختر مجلد مشروع'}</b>
+                    <span dir="ltr">{project?.dir || 'لا يوجد مجلد مفتوح'}</span>
+                  </span>
+                  <span className="project-card-switch">تغيير</span>
                 </button>
 
                 <div className="file-search-wrap">
                   <Icon d={ICONS.search} size={13} />
-                  <input
-                    className="file-search"
-                    value={fileQuery}
-                    onChange={(e) => setFileQuery(e.target.value)}
-                    placeholder="تصفية…"
-                  />
+                  <input className="file-search" value={fileQuery} onChange={(e) => setFileQuery(e.target.value)} placeholder="ابحث عن ملف…" />
+                  {project?.files.length ? <span className="file-total">{fileQuery ? filteredFiles.length : project.files.length}</span> : null}
                 </div>
 
-                <div className="files">
-                  {filteredFiles.map((file) => {
-                    const badge = fileBadge(file.path);
-                    const isSelected = activeFile?.path === file.path;
-                    return (
-                      <button
-                        key={file.path}
-                        className={`file ${isSelected ? 'selected' : ''}`}
-                        onClick={() => openFileInInspector(file.path)}
-                        title={file.path}
-                      >
-                        <span className={`ext-badge ${badge.cls}`}>{badge.label}</span>
-                        <span className="file-path">{file.path}</span>
-                      </button>
-                    );
-                  })}
-                  {!filteredFiles.length && (
-                    <p className="muted small" style={{ padding: '12px 6px' }}>
-                      {project?.files.length ? 'لا توجد ملفات مطابقة.' : 'المجلد فارغ حالياً.'}
-                    </p>
-                  )}
-                </div>
+                <FileTree files={project?.files || []} query={fileQuery} selected={activeFile?.path} onOpen={openFileInInspector} />
               </aside>
               <div
                 className="resize-handle"
@@ -2053,28 +2071,12 @@ export function App() {
             <div className="steps">
               {!steps.length && (
                 <div className="hello">
-                  <CoreOrb mode="idle" size={126} followPointer />
-                  <div className="hello-badge">
-                    <Icon d={ICONS.spark} size={13} />
-                    <span>الوكيل الهجين • برمجة • طرفية • ويب • موشن</span>
-                  </div>
+                  <CoreOrb mode="idle" size={110} followPointer />
                   <h2 className="hello-title">
                     مرحباً، أنا <span className="gradient">هجين</span>
                   </h2>
-                  <p className="muted hello-sub">
-                    أعمل مباشرة داخل مجلد مشروعك: أقرأ الكود، أعدّل الملفات، أشغّل الطرفية والاختبارات، وأبني المواقع وفيديوهات الموشن.
-                  </p>
-                  <div className="quick-grid">
-                    {QUICK_STARTS.map((card) => (
-                      <button key={card.title} type="button" className="quick-card glass" onClick={() => sendText(card.prompt)}>
-                        <span className="quick-icon">
-                          <Icon d={card.icon} size={16} />
-                        </span>
-                        <span className="quick-title">{card.title}</span>
-                        <span className="muted small">{card.desc}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <p className="muted hello-sub">شو بدنا نعمل اليوم؟</p>
+                  <QuickStartCards onPick={(prompt) => sendText(prompt)} />
                   {status.motionReady === false && <p className="error small">ملاحظة: محرك تصدير الفيديو غير متوفر على هذا الجهاز حالياً.</p>}
                 </div>
               )}
@@ -2133,7 +2135,7 @@ export function App() {
                       </div>
                     )}
                     {step.kind === 'user' ? step.text : <Rich text={step.text} onRunCommand={runInTerminal} />}
-                    {step.kind === 'text' && (
+                    {step.kind === 'text' && isRequestEnd(steps, index, working) && (
                       <div className="msg-foot-actions">
                         <button
                           type="button"
@@ -2152,7 +2154,8 @@ export function App() {
                           type="button"
                           className={`msg-icon-btn ${copiedMsgIdx === index ? 'active' : ''}`}
                           onClick={() => {
-                            navigator.clipboard?.writeText(step.text);
+                            // Copy the whole answer of this request (all its messages), not only the last one.
+                            navigator.clipboard?.writeText(requestText(steps, index));
                             setCopiedMsgIdx(index);
                             setTimeout(() => setCopiedMsgIdx((cur) => (cur === index ? null : cur)), 1600);
                           }}
@@ -2205,97 +2208,126 @@ export function App() {
                 </div>
               )}
 
-              {pendingPublish && (
-                <div className="glass note" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'rgba(157,147,255,0.45)' }}>
-                  <div className="today-row">
-                    <b>تأكيد النشر على HEQ Link</b>
-                    <span className="muted small">
-                      {models?.heqLinkPublish ? `${models.heqLinkPublish.remainingToday} من ${models.heqLinkPublish.dailyLimit} متبقٍ اليوم` : ''}
-                    </span>
-                  </div>
-                  <textarea
-                    value={publishText}
-                    onChange={(e) => setPublishText(e.target.value)}
-                    rows={3}
-                    style={{ width: '100%', padding: 8, borderRadius: 10, background: 'rgba(0,0,0,0.3)', color: '#fff', border: '1px solid rgba(255,255,255,0.12)' }}
-                  />
-                  {pendingPublish.video_path && <video src={`heq-file://project/${pendingPublish.video_path}`} controls style={{ maxHeight: 200, borderRadius: 10 }} />}
-                  {Array.isArray(pendingPublish.image_paths) && pendingPublish.image_paths.length > 0 && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                      {pendingPublish.image_paths.slice(0, 4).map((p) => (
-                        <img key={p} src={`heq-file://project/${p}`} alt="" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 8 }} />
-                      ))}
+              {pendingPublish && (() => {
+                const canSchedule = models?.heqLinkPublish?.scheduleMode === 'manual' || models?.heqLinkPublish?.scheduleMode === 'auto';
+                const who = status?.user?.name || 'حسابك';
+                const images = Array.isArray(pendingPublish.image_paths) ? pendingPublish.image_paths.slice(0, 4) : [];
+                return (
+                  <div className="publish-card">
+                    <div className="publish-head">
+                      <span className="publish-badge">
+                        <Icon d={ICONS.paperPlane} size={13} />
+                        نشر على HEQ Link
+                      </span>
+                      {models?.heqLinkPublish && (
+                        <span className="publish-quota">
+                          {models.heqLinkPublish.remainingToday} من {models.heqLinkPublish.dailyLimit} منشورات متبقية اليوم
+                        </span>
+                      )}
                     </div>
-                  )}
-                  {showPublishSchedule && (models?.heqLinkPublish?.scheduleMode === 'manual' || models?.heqLinkPublish?.scheduleMode === 'auto') && (
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <input
-                        type="datetime-local"
-                        dir="ltr"
-                        value={publishScheduleVal}
-                        onChange={(e) => setPublishScheduleVal(e.target.value)}
-                        style={{ flex: 1, padding: 6, borderRadius: 8, background: '#15141f', color: '#fff', border: '1px solid rgba(255,255,255,0.15)' }}
+
+                    {/* What the post will look like on HEQ Link; the text stays editable in place. */}
+                    <div className="publish-post">
+                      <div className="publish-author">
+                        {status?.user?.avatar ? (
+                          <img src={status.user.avatar} alt="" className="avatar-img md" />
+                        ) : (
+                          <span className="avatar-fallback md">{who.charAt(0).toUpperCase()}</span>
+                        )}
+                        <div className="publish-author-text">
+                          <b>{who}</b>
+                          <span>الآن · عبر HEQ Run</span>
+                        </div>
+                      </div>
+                      <textarea
+                        className="publish-text"
+                        value={publishText}
+                        onChange={(e) => setPublishText(e.target.value)}
+                        rows={Math.min(8, Math.max(3, publishText.split('\n').length + 1))}
+                        placeholder="اكتب نص المنشور…"
                       />
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={publishBusy || !publishScheduleVal}
-                        onClick={() => {
-                          const d = new Date(publishScheduleVal);
-                          if (Number.isNaN(d.getTime())) return;
-                          setPublishBusy(true);
-                          window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: d.toISOString() });
-                        }}
-                      >
-                        تأكيد الجدولة
-                      </button>
+                      {pendingPublish.video_path && <video className="publish-media" src={`heq-file://project/${pendingPublish.video_path}`} controls />}
+                      {images.length > 0 && (
+                        <div className={`publish-images n${images.length}`}>
+                          {images.map((p) => (
+                            <img key={p} src={`heq-file://project/${p}`} alt="" />
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                  {publishError && <p className="error small">{publishError} — يمكنك تعديل المنشور أعلاه وإعادة المحاولة.</p>}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={publishBusy || !publishText.trim()}
-                      onClick={() => {
-                        setPublishBusy(true);
-                        window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: null });
-                      }}
-                    >
-                      نشر الآن
-                    </button>
-                    {(models?.heqLinkPublish?.scheduleMode === 'manual' || models?.heqLinkPublish?.scheduleMode === 'auto') && (
-                      <button type="button" className="btn-ghost" disabled={publishBusy} onClick={() => setShowPublishSchedule((v) => !v)}>
-                        جدولة
-                      </button>
+
+                    {showPublishSchedule && canSchedule && (
+                      <div className="publish-schedule">
+                        <Icon d={ICONS.calendar} size={14} />
+                        <input type="datetime-local" dir="ltr" value={publishScheduleVal} onChange={(e) => setPublishScheduleVal(e.target.value)} />
+                        <button
+                          type="button"
+                          className="btn-primary compact-primary"
+                          disabled={publishBusy || !publishScheduleVal}
+                          onClick={() => {
+                            const d = new Date(publishScheduleVal);
+                            if (Number.isNaN(d.getTime())) return;
+                            setPublishBusy(true);
+                            window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: d.toISOString() });
+                          }}
+                        >
+                          تأكيد الموعد
+                        </button>
+                      </div>
                     )}
-                    {models?.heqLinkPublish?.scheduleMode === 'auto' && (
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        disabled={publishBusy || !publishText.trim()}
-                        onClick={() => {
-                          setPublishBusy(true);
-                          window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: 'auto' });
-                        }}
-                      >
-                        أفضل وقت
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled={publishBusy}
-                      onClick={() => {
-                        setPublishBusy(true);
-                        window.heq.confirmPublish(pendingPublish.id, { action: 'cancel' });
-                      }}
-                    >
-                      إلغاء
-                    </button>
+
+                    {publishError && <p className="publish-error">{publishError} — عدّل المنشور وحاول مجدداً.</p>}
+
+                    <div className="publish-actions">
+                      <span className="publish-count">{publishText.trim().length} حرف</span>
+                      <div className="publish-buttons">
+                        <button
+                          type="button"
+                          className="publish-cancel"
+                          disabled={publishBusy}
+                          onClick={() => {
+                            setPublishBusy(true);
+                            window.heq.confirmPublish(pendingPublish.id, { action: 'cancel' });
+                          }}
+                        >
+                          إلغاء
+                        </button>
+                        {canSchedule && (
+                          <button type="button" className={`btn-ghost compact-btn ${showPublishSchedule ? 'active' : ''}`} disabled={publishBusy} onClick={() => setShowPublishSchedule((v) => !v)}>
+                            <Icon d={ICONS.calendar} size={13} />
+                            جدولة
+                          </button>
+                        )}
+                        {models?.heqLinkPublish?.scheduleMode === 'auto' && (
+                          <button
+                            type="button"
+                            className="btn-ghost compact-btn"
+                            disabled={publishBusy || !publishText.trim()}
+                            onClick={() => {
+                              setPublishBusy(true);
+                              window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: 'auto' });
+                            }}
+                          >
+                            أفضل وقت
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-primary compact-primary publish-now"
+                          disabled={publishBusy || !publishText.trim()}
+                          onClick={() => {
+                            setPublishBusy(true);
+                            window.heq.confirmPublish(pendingPublish.id, { action: 'publish', content: publishText, publish_at: null });
+                          }}
+                        >
+                          {publishBusy ? <span className="spinner-ring" /> : <Icon d={ICONS.paperPlane} size={13} />}
+                          نشر الآن
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {busy && (() => {
                 const runningTool = [...allTools].reverse().find((t) => t.state === 'running');
@@ -2351,8 +2383,9 @@ export function App() {
                 </div>
               )}
 
+              {/* Layout: context (project, skill, attachments) above, the text field alone in the box, every tool below it. */}
               <div
-                className={`composer-dock ${dragOver ? 'drag-over' : ''}`}
+                className={`composer-stack ${dragOver ? 'drag-over' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragOver(true);
@@ -2430,9 +2463,17 @@ export function App() {
                   )}
                 </div>
 
+                <div className="composer-field">
                 <textarea
                   value={input}
-                  placeholder={recipe ? `اشرح طلبك وسيعمل هجين وفق مهارة «${recipe.title}»…` : 'اطلب من هجين كتابة كود، تشغيل أمر، تحليل صورة أو ملف، تصميم موقع، أو إنشاء فيديو…'}
+                  placeholder={recipe ? `اشرح طلبك وسيعمل هجين وفق مهارة «${recipe.title}»…` : 'اطلب ما تشاء'}
+                  rows={1}
+                  ref={(el) => {
+                    // Grows with the text (one line when empty, so the placeholder sits in the middle of the field).
+                    if (!el) return;
+                    el.style.height = 'auto';
+                    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+                  }}
                   onPaste={(e) => {
                     const files = Array.from(e.clipboardData?.files || []);
                     if (files.length) {
@@ -2464,6 +2505,7 @@ export function App() {
                     }
                   }}
                 />
+                </div>
 
                 <div className="composer-toolbar">
                   <div className="composer-controls">
@@ -2484,6 +2526,15 @@ export function App() {
                       title={recording ? 'إيقاف التسجيل الصوتي' : transcribing ? 'جارٍ تحويل الصوت إلى نص…' : 'إدخال صوتي (تحدّث مع هجين)'}
                     >
                       <Icon d={ICONS.mic} size={14} />
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`composer-tool-btn live-toggle ${liveOn ? 'recording' : ''}`}
+                      onClick={() => setLiveOn((v) => !v)}
+                      title={liveOn ? 'إنهاء المحادثة المباشرة' : 'محادثة مباشرة: احكي مع هجين بالصوت وهو بيشتغل'}
+                    >
+                      <Icon d={ICONS.waves} size={14} />
                     </button>
 
                     <Menu
@@ -2599,10 +2650,12 @@ export function App() {
                       onClick={() => setInspectorTab(id)}
                       title={label}
                     >
-                      <Icon d={icon} size={13} />
+                      <span className="tab-icon">
+                        <Icon d={icon} size={15} />
+                        {count > 0 && (id === 'tasks' || id === 'terminal') && <span className="tab-count">{count > 99 ? '99+' : count}</span>}
+                        {id === 'browser' && browserState.open && <span className="browser-live-dot" />}
+                      </span>
                       <span className="tab-lbl">{label}</span>
-                      {count > 0 && (id === 'tasks' || id === 'terminal') && <span className="tab-count">{count}</span>}
-                      {id === 'browser' && browserState.open && <span className="browser-live-dot" />}
                     </button>
                   ))}
                 </div>
@@ -2646,11 +2699,43 @@ export function App() {
                           </span>
                         </div>
                         <div className="browser-viewport">
+                          {browserState.agentActive && (
+                            <div className="browser-agent-banner">
+                              <span className="browser-agent-dot" />
+                              هجين يعمل على المتصفح
+                              <span className="browser-agent-wrench">
+                                <Icon d={ICONS.wrench} size={13} />
+                              </span>
+                            </div>
+                          )}
                           <img src={browserState.screenshot} alt={browserState.title || 'معاينة المتصفح'} className="browser-shot" />
                         </div>
+                        {pickError && <p className="error small">{pickError}</p>}
                         <div className="browser-actions">
-                          <button type="button" className="btn-primary compact-primary" onClick={() => window.heq.browserShow?.()}>
-                            فتح نافذة التحكم بالمتصفح
+                          <button
+                            type="button"
+                            className="btn-primary compact-primary"
+                            disabled={picking}
+                            title="اضغط على أي جزء من الصفحة ليُضاف إلى رسالتك فيعدّله هجين"
+                            onClick={async () => {
+                              setPickError('');
+                              setPicking(true);
+                              const res = await window.heq.browserPick?.().catch(() => null);
+                              setPicking(false);
+                              if (!res?.ok) {
+                                if (res?.error) setPickError(res.error);
+                                return;
+                              }
+                              // The picked part goes into the message box as a reference Hajeen can find in the code.
+                              const ref = `[الجزء المحدد في ${res.url}: \`${res.selector}\` <${res.tag}>${res.text ? ` «${res.text.slice(0, 80)}»` : ''}]`;
+                              setInput((cur) => (cur.trim() ? `${cur.trim()}\n${ref}\n` : `${ref}\n`));
+                            }}
+                          >
+                            <Icon d={ICONS.target} size={13} />
+                            {picking ? 'اضغط على جزء في نافذة المتصفح…' : 'حدّد جزءاً لتعديله'}
+                          </button>
+                          <button type="button" className="btn-ghost compact-btn" onClick={() => window.heq.browserShow?.()}>
+                            فتح نافذة التحكم
                           </button>
                           <button type="button" className="btn-ghost compact-btn" onClick={() => window.heq.browserClose?.()}>
                             إغلاق المتصفح
@@ -2891,6 +2976,36 @@ export function App() {
             </>
           )}
         </div>
+      )}
+
+      {liveOn && (
+        <LiveVoice
+          busy={busy}
+          getStatus={() => {
+            // What Hajeen is doing in the current request, for the live voice to talk about.
+            let start = steps.length;
+            while (start > 0 && steps[start - 1].kind !== 'user') start--;
+            const req = steps.slice(start);
+            const userStep = steps[start - 1];
+            const texts = req.filter((s) => s.kind === 'text').map((s) => ('text' in s ? String(s.text) : ''));
+            const recent = req.slice(-8).map((s) =>
+              s.kind === 'tool'
+                ? `${LIVE_TOOL_VERBS[s.name] || s.name}${s.state === 'done' ? ' ✓' : s.state === 'failed' ? ' ✕' : ' …'}`
+                : 'text' in s
+                  ? String(s.text).slice(0, 160)
+                  : ''
+            );
+            return {
+              running: busy,
+              task: userStep && 'text' in userStep ? String(userStep.text) : '',
+              recent: recent.filter(Boolean),
+              final: texts[texts.length - 1] || '',
+            };
+          }}
+          dispatch={(task) => sendText(task)}
+          stopAgent={() => void window.heq.abort()}
+          onClose={() => setLiveOn(false)}
+        />
       )}
 
       {speakingIdx !== null && (

@@ -6,12 +6,13 @@ const { pathToFileURL } = require('node:url');
 const { Readable } = require('node:stream');
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, session: electronSession, shell } = require('electron');
 const { SERVER, MOTION_DIR } = require('./config.cjs');
+const { attachContextMenu } = require('./contextMenu.cjs');
 const { api, clearToken, hasToken, loadToken, saveToken } = require('./session.cjs');
-const { inside, listFiles, runTool } = require('./tools.cjs');
+const { inside, listFiles, runTool, stopBackgroundProcesses } = require('./tools.cjs');
 const { extractVideoFrames } = require('./media.cjs');
 const { ensureLocalHeqSttModel, transcribeWithLocalHeqStt } = require('./localStt.cjs');
 const { runAgent } = require('./agent.cjs');
-const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow } = require('./browser.cjs');
+const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow, browserPick, setAgentActive } = require('./browser.cjs');
 const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
 const { deleteRecipe, listRecipes, readRecipe, saveRecipe, userFolder } = require('./recipes.cjs');
 
@@ -124,6 +125,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   });
   win.removeMenu();
+  attachContextMenu(win.webContents, { allowInspect: !app.isPackaged });
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   // Development only: save a picture of the window and close, to check the layout without clicking.
   if (process.env.HEQ_CAPTURE) {
@@ -153,6 +155,7 @@ app.whenReady().then(() => {
   ipcMain.handle('browser:open', (event, url) => browserOpen({ url }).then((r) => ({ ok: true, url: r.url, title: r.title })).catch((e) => ({ ok: false, error: e?.message || 'تعذر فتح الرابط' })));
   ipcMain.handle('browser:show', () => showBrowserWindow());
   ipcMain.handle('browser:close', () => closeBrowserWindow());
+  ipcMain.handle('browser:pick', () => browserPick().catch((e) => ({ ok: false, error: e?.message || 'تعذر تحديد العنصر' })));
 
   ipcMain.handle('terminal:run', async (event, command, cwd = '') => {
     const cleanCmd = String(command || '').trim();
@@ -416,6 +419,16 @@ app.whenReady().then(() => {
       return { ok: false, error: 'تعذر الاتصال بخدمة تحويل الصوت' };
     }
   });
+  // Live voice: one short exchange with the live model (it may hand a task to the agent or stop it).
+  ipcMain.handle('agent:live', async (event, payload) => {
+    try {
+      const response = await api('/api/agent/live', { method: 'POST', body: JSON.stringify(payload || {}) });
+      const data = await response.json().catch(() => ({}));
+      return response.ok ? { ok: true, ...data } : { ok: false, error: data?.error || 'live_failed' };
+    } catch {
+      return { ok: false, error: 'offline' };
+    }
+  });
   ipcMain.handle('agent:tts', async (event, { text, voice }) => {
     try {
       const response = await api('/api/agent/tts', { method: 'POST', body: JSON.stringify({ text, voice }) });
@@ -605,6 +618,8 @@ app.whenReady().then(() => {
   ipcMain.handle('agent:send', async (event, text, model, choice = {}) => {
     const controller = new AbortController();
     activeAbortController = controller;
+    // The browser shows "هجين يعمل على المتصفح" for as long as this request runs.
+    setAgentActive(true);
     try {
       const confirmPublish = (draft, projectDir) =>
         new Promise((resolve) => {
@@ -670,6 +685,7 @@ app.whenReady().then(() => {
       send('agent:event', { type: 'error', error: error.message, project: projectState() });
     } finally {
       if (activeAbortController === controller) activeAbortController = null;
+      setAgentActive(false);
     }
   });
   ipcMain.handle('agent:reset', newConversation);
@@ -678,3 +694,5 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
+// Servers Hajeen started in the background (run_command) stop with the app.
+app.on('before-quit', () => stopBackgroundProcesses());
