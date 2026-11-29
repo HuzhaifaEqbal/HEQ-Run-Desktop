@@ -22,6 +22,22 @@ contextBridge.exposeInMainWorld('heq', {
   makeContactSheet: (relative, options) => ipcRenderer.invoke('media:contactSheet', relative, options),
   cutVideoClip: (relative, options) => ipcRenderer.invoke('media:cutClip', relative, options),
   mapProject: () => ipcRenderer.invoke('project:map'),
+  lmPickMedia: () => ipcRenderer.invoke('lightmotion:pickMedia'),
+  lmProbeFile: (filePath) => ipcRenderer.invoke('lightmotion:probeFile', filePath),
+  lmIdentityGet: () => ipcRenderer.invoke('lightmotion:identityGet'),
+  lmIdentitySave: (identity) => ipcRenderer.invoke('lightmotion:identitySave', identity),
+  lmIngest: (payload) => ipcRenderer.invoke('lightmotion:ingest', payload),
+  lmPlan: (payload) => ipcRenderer.invoke('lightmotion:plan', payload),
+  lmHighlights: (payload) => ipcRenderer.invoke('lightmotion:highlights', payload),
+  lmAyah: (surah, ayah) => ipcRenderer.invoke('lightmotion:ayah', surah, ayah),
+  lmTutorialPrepare: (filePath) => ipcRenderer.invoke('lightmotion:tutorialPrepare', filePath),
+  lmCutClip: (payload) => ipcRenderer.invoke('lightmotion:cutClip', payload),
+  lmRenderLocal: (payload) => ipcRenderer.invoke('lightmotion:renderLocal', payload),
+  onLmProgress: (listener) => {
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on('lightmotion:renderProgress', wrapped);
+    return () => ipcRenderer.removeListener('lightmotion:renderProgress', wrapped);
+  },
   models: () => ipcRenderer.invoke('agent:models'),
   stt: (payload) => ipcRenderer.invoke('agent:stt', payload),
   live: (payload) => ipcRenderer.invoke('agent:live', payload),

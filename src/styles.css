@@ -1240,3 +1240,252 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
 /* Composer field: one line tall when empty, text centred vertically, grows as you type */
 .composer-field { display: flex; align-items: center; min-height: 58px; padding: 14px 16px; }
 .composer-field textarea { min-height: 0; height: auto; max-height: 200px; padding: 0 2px; line-height: 1.7; overflow-y: auto; }
+
+
+/* =========================================================
+   HEQ Creative Studio — Video Drop Zone & Light Motion UI
+   ========================================================= */
+.lm-studio-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 14px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 181, 58, 0.36);
+  background: rgba(232, 181, 58, 0.1);
+  color: #f4ce6a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lm-drop-shell {
+  width: 100%;
+  max-width: 760px;
+  margin: 14px auto 22px;
+  padding: 14px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.036);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(20px);
+  text-align: right;
+}
+
+.lm-dropzone {
+  border: 1.5px dashed rgba(255, 255, 255, 0.22);
+  border-radius: 18px;
+  padding: 28px 20px 24px;
+  text-align: center;
+  cursor: pointer;
+  background: radial-gradient(circle at 50% 0%, rgba(232, 181, 58, 0.08), transparent 62%), rgba(255, 255, 255, 0.015);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.lm-dropzone:hover, .lm-dropzone.is-dragging {
+  border-color: rgba(232, 181, 58, 0.65);
+  background: radial-gradient(circle at 50% 0%, rgba(232, 181, 58, 0.14), transparent 65%), rgba(255, 255, 255, 0.03);
+}
+
+.lm-drop-anim {
+  position: relative;
+  width: 88px;
+  height: 72px;
+  margin: 0 auto 12px;
+  display: grid;
+  place-items: center;
+}
+.lm-drop-clip {
+  position: relative;
+  z-index: 2;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.04));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #E8B53A;
+  display: grid;
+  place-items: center;
+  animation: lmFloatDrop 2.4s ease-in-out infinite;
+}
+.lm-drop-tray {
+  position: absolute;
+  bottom: 2px;
+  width: 72px;
+  height: 20px;
+  border-radius: 0 0 12px 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  border-top: 0;
+}
+@keyframes lmFloatDrop {
+  0%, 100% { transform: translateY(-6px); }
+  55% { transform: translateY(4px); }
+}
+
+.lm-drop-title { font-size: 19px; font-weight: 700; color: #fff; margin: 0; }
+.lm-drop-desc { font-size: 13px; color: rgba(255, 255, 255, 0.62); margin: 6px 0 0; }
+.lm-drop-actions { margin-top: 16px; display: flex; justify-content: center; gap: 10px; }
+.lm-drop-meta { margin-top: 14px; display: flex; justify-content: center; gap: 10px; font-size: 11.5px; color: rgba(255, 255, 255, 0.45); flex-wrap: wrap; }
+
+.lm-btn-white {
+  display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 18px;
+  border-radius: 999px; border: 0; background: #fff; color: #09090b;
+  font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.lm-btn-white:disabled { opacity: 0.38; cursor: not-allowed; }
+.lm-btn-ghost {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 13px;
+  border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.82); font-size: 12px; cursor: pointer;
+}
+.lm-btn-ghost:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.lm-post-drop { display: flex; flex-direction: column; gap: 14px; }
+.lm-file-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: 16px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.lm-file-info { display: flex; align-items: center; gap: 12px; }
+.lm-file-thumb {
+  width: 44px; height: 44px; border-radius: 12px;
+  background: rgba(232, 181, 58, 0.16); border: 1px solid rgba(232, 181, 58, 0.45);
+  color: #E8B53A; display: grid; place-items: center; flex-shrink: 0;
+}
+.lm-file-name { font-size: 14px; font-weight: 700; color: #fff; }
+.lm-file-sub { margin-top: 2px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: rgba(255, 255, 255, 0.62); }
+.lm-badge-ok {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px;
+  background: rgba(95, 174, 139, 0.16); color: #8ee0ba; font-size: 11px; font-weight: 600;
+}
+
+.lm-options-label { font-size: 12.5px; color: rgba(255, 255, 255, 0.65); }
+.lm-options-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.lm-opt-card {
+  text-align: right; padding: 14px; border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.025);
+  color: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 8px;
+}
+.lm-opt-card.selected {
+  border-color: rgba(232, 181, 58, 0.55);
+  background: linear-gradient(180deg, rgba(232, 181, 58, 0.12), rgba(255, 255, 255, 0.03));
+}
+.lm-opt-top { display: flex; align-items: center; justify-content: space-between; }
+.lm-opt-icon {
+  width: 34px; height: 34px; border-radius: 10px; background: rgba(255, 255, 255, 0.06);
+  display: grid; place-items: center; color: #E8B53A;
+}
+.lm-opt-tag {
+  font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(232, 181, 58, 0.16); color: #f4ce6a; font-weight: 600;
+}
+.lm-opt-title { font-size: 13.5px; font-weight: 700; }
+.lm-opt-desc { font-size: 11.5px; color: rgba(255, 255, 255, 0.6); line-height: 1.55; }
+
+.lm-confirm-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: 16px; background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.lm-checkbox-label { display: flex; align-items: center; gap: 10px; font-size: 12px; color: rgba(255, 255, 255, 0.78); cursor: pointer; }
+.lm-check-box {
+  width: 19px; height: 19px; border-radius: 6px; border: 1.5px solid rgba(255, 255, 255, 0.35);
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.lm-check-box.checked { border-color: #E8B53A; background: #E8B53A; color: #09090b; }
+
+/* Studio Review Page */
+.lm-studio-page { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 32px; height: 100%; overflow-y: auto; }
+.lm-studio-topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px; border-radius: 18px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.lm-topbar-left, .lm-topbar-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lm-title-input { background: transparent; border: 0; color: #fff; font-size: 16px; font-weight: 700; outline: none; min-width: 180px; }
+
+.lm-done-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 14px 16px; border-radius: 16px; border: 1px solid rgba(95, 174, 139, 0.45); background: rgba(95, 174, 139, 0.12);
+}
+.lm-warn-banner {
+  padding: 12px 16px; border-radius: 16px; border: 1px solid rgba(232, 181, 58, 0.45); background: rgba(232, 181, 58, 0.1);
+  color: #fde68a; font-size: 12.5px;
+}
+.lm-warn-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.lm-warn-chip { padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(232, 181, 58, 0.4); background: rgba(0, 0, 0, 0.3); color: #fef3c7; font-size: 11.5px; cursor: pointer; }
+.lm-error-box { margin-top: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(248, 113, 113, 0.35); background: rgba(239, 68, 68, 0.12); color: #fecaca; font-size: 12px; }
+
+.lm-speaker-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 12.5px;
+}
+.lm-speaker-bar input { height: 34px; width: 260px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(0, 0, 0, 0.35); color: #fff; padding: 0 10px; }
+
+.lm-review-grid { display: grid; grid-template-columns: 220px 1fr 280px; gap: 14px; align-items: start; }
+.lm-scene-list { display: flex; flex-direction: column; gap: 8px; max-height: 560px; overflow-y: auto; }
+.lm-scene-item {
+  text-align: right; padding: 10px 12px; border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.025); color: #fff; cursor: pointer;
+}
+.lm-scene-item.active { border-color: rgba(232, 181, 58, 0.65); background: rgba(232, 181, 58, 0.11); }
+.lm-scene-item.uncertain { border-color: rgba(245, 158, 11, 0.5); }
+.lm-scene-meta { display: flex; justify-content: space-between; font-size: 11px; color: rgba(255, 255, 255, 0.6); }
+.lm-scene-snippet { margin-top: 4px; font-size: 12px; line-height: 1.5; }
+
+.lm-editor-panel {
+  display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 20px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.lm-editor-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lm-editor-btns { display: flex; gap: 6px; }
+.lm-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.lm-field textarea, .lm-field input, .lm-field select {
+  border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(12, 12, 16, 0.85);
+  color: #fff; padding: 8px 10px; font-size: 12.5px; outline: none;
+}
+.lm-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lm-ayah-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; padding: 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.08); }
+.lm-ayah-row input { width: 76px; height: 32px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(0, 0, 0, 0.4); color: #fff; padding: 0 8px; }
+.lm-props-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lm-prop-chip { padding: 4px 11px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.03); color: rgba(255, 255, 255, 0.75); font-size: 11.5px; cursor: pointer; }
+.lm-prop-chip.active { border-color: rgba(232, 181, 58, 0.65); background: rgba(232, 181, 58, 0.18); color: #fff; }
+
+.lm-preview-col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.lm-world-controls { width: 270px; display: flex; flex-direction: column; gap: 6px; }
+.lm-world-controls select { height: 32px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.16); background: #121216; color: #fff; padding: 0 8px; font-size: 11.5px; }
+.lm-preview-frame { width: 270px; height: 480px; border-radius: 22px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.16); background: #000; }
+
+.lm-highlights-list { display: flex; flex-direction: column; gap: 12px; max-width: 780px; margin: 0 auto; width: 100%; }
+.lm-highlight-card { padding: 16px; border-radius: 18px; background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.1); }
+.lm-highlight-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.lm-highlight-excerpt { font-size: 13px; color: rgba(255, 255, 255, 0.82); margin: 8px 0; }
+.lm-highlight-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.lm-link-btn { background: transparent; border: 0; color: #f4ce6a; text-decoration: underline; cursor: pointer; margin-inline-start: 8px; font-size: 11.5px; }
+
+.lm-sheet-box { padding: 10px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 12px; }
+.lm-sheet-box img { width: 100%; border-radius: 10px; margin-top: 10px; }
+
+/* Modal & Status */
+.lm-modal-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(8px); display: grid; place-items: center; padding: 20px; }
+.lm-modal-card { width: 100%; max-width: 480px; padding: 22px; border-radius: 24px; background: #111116; border: 1px solid rgba(255, 255, 255, 0.15); }
+.lm-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.lm-modal-body { display: flex; flex-direction: column; gap: 14px; margin: 18px 0; }
+.lm-modal-foot { display: flex; justify-content: flex-end; gap: 10px; }
+.lm-eyebrow { font-size: 11.5px; color: #E8B53A; font-weight: 600; }
+.lm-field-label { font-size: 12.5px; font-weight: 600; color: #fff; }
+.lm-field-hint { font-size: 11.5px; color: rgba(255, 255, 255, 0.56); }
+.lm-palette-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 6px; }
+.lm-pal-btn { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.03); color: #fff; font-size: 12px; cursor: pointer; }
+.lm-pal-btn.active { border-color: #E8B53A; background: rgba(232, 181, 58, 0.14); }
+.lm-pal-dot { width: 18px; height: 18px; border-radius: 50%; }
+.lm-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); }
+.lm-seg { display: inline-flex; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.15); padding: 2px; }
+.lm-seg button { border: 0; background: transparent; color: rgba(255, 255, 255, 0.65); padding: 4px 12px; border-radius: 999px; font-size: 11.5px; cursor: pointer; }
+.lm-seg button.active { background: #fff; color: #09090b; font-weight: 700; }
+
+.lm-center-stage { display: grid; place-items: center; height: 100%; padding: 24px; }
+.lm-status-card { width: 100%; max-width: 420px; padding: 28px; border-radius: 24px; text-align: center; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); }
+.lm-spinner { width: 38px; height: 38px; border-radius: 50%; border: 3px solid rgba(232, 181, 58, 0.25); border-top-color: #E8B53A; margin: 0 auto 14px; animation: lmSpin 0.9s linear infinite; }
+@keyframes lmSpin { to { transform: rotate(360deg); } }
+.lm-err-inline { color: #fca5a5; font-size: 11px; }
+
+@media (max-width: 980px) {
+  .lm-options-grid { grid-template-columns: 1fr; }
+  .lm-review-grid { grid-template-columns: 1fr; }
+}

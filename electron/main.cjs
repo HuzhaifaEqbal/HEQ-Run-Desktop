@@ -419,6 +419,36 @@ app.whenReady().then(() => {
     const { generateProjectMap } = require('./projectMap.cjs');
     return generateProjectMap(project);
   });
+  ipcMain.handle('lightmotion:pickMedia', async () => {
+    const picked = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      filters: [{ name: 'Video & Audio', extensions: ['mp4', 'mov', 'mkv', 'webm', 'm4a', 'mp3', 'wav', 'ogg'] }],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    const filePath = picked.filePaths[0];
+    const { probeMedia } = require('./media.cjs');
+    const meta = await probeMedia(filePath);
+    return { filePath, fileName: path.basename(filePath), ...meta };
+  });
+  ipcMain.handle('lightmotion:probeFile', async (_event, filePath) => {
+    if (!filePath || !fs.existsSync(filePath)) throw new Error('file_not_found');
+    const { probeMedia } = require('./media.cjs');
+    const meta = await probeMedia(filePath);
+    return { filePath, fileName: path.basename(filePath), ...meta };
+  });
+  ipcMain.handle('lightmotion:identityGet', () => require('./lightmotion.cjs').getLightMotionIdentity());
+  ipcMain.handle('lightmotion:identitySave', (_e, identity) => require('./lightmotion.cjs').saveLightMotionIdentity(identity));
+  ipcMain.handle('lightmotion:ingest', (_e, payload) => require('./lightmotion.cjs').ingestDesktopLightMotion(app, project, payload));
+  ipcMain.handle('lightmotion:plan', (_e, payload) => require('./lightmotion.cjs').planDesktopLightMotion(payload));
+  ipcMain.handle('lightmotion:highlights', (_e, payload) => require('./lightmotion.cjs').findDesktopHighlights(payload));
+  ipcMain.handle('lightmotion:ayah', (_e, surah, ayah) => require('./lightmotion.cjs').lookupDesktopAyah(surah, ayah));
+  ipcMain.handle('lightmotion:tutorialPrepare', (_e, filePath) => require('./lightmotion.cjs').prepareTutorialMedia(project, filePath));
+  ipcMain.handle('lightmotion:cutClip', (_e, payload) => require('./lightmotion.cjs').cutDesktopClip(project, payload));
+  ipcMain.handle('lightmotion:renderLocal', (_e, payload) =>
+    require('./lightmotion.cjs').renderLightMotionLocally(project, payload, (progress) => {
+      try { win.webContents.send('lightmotion:renderProgress', { progress }); } catch {}
+    })
+  );
 
   ipcMain.handle('credits:get', () => api('/api/credits').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));

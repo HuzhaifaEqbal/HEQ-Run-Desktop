@@ -3,6 +3,12 @@ import { CoreOrb } from './CoreOrb';
 import { LiveVoice } from './LiveVoice';
 import { FileTree } from './FileTree';
 import { QuickStartCards } from './QuickStarts';
+import {
+  DesktopLightMotionStudio,
+  DesktopVideoDropZone,
+  type DesktopDropAction,
+  type PickedMediaInfo,
+} from './LightMotionStudio';
 import { Rich } from './Rich';
 import { Account, type ThemeMode, type TonePreference } from './Account';
 import { History } from './History';
@@ -243,6 +249,10 @@ const TOOL_NAMES: Record<string, string> = {
   compose_video: 'تنسيق الفيديو والصوت',
   check_video: 'فحص جودة الإطارات',
   inspect_video_file: 'قص وقراءة لقطات الفيديو',
+  probe_media: 'فحص خصائص الفيديو والصوت',
+  make_contact_sheet: 'إنشاء شبكة لقطات للفيديو',
+  cut_video_clip: 'قص مقطع فيديو محلياً',
+  map_workspace_project: 'فهم بنية المشروع وحفظ خريطته',
   render_video: 'تصدير الفيديو محلياً',
   import_files: 'استيراد ملفات خارجية',
   measure_audio: 'تحليل الصوت والتوقيت',
@@ -275,6 +285,10 @@ const LIVE_TOOL_VERBS: Record<string, string> = {
   compose_video: 'ينسّق الفيديو والصوت…',
   check_video: 'يفحص الإطارات…',
   inspect_video_file: 'يقص لقطات الفيديو على جهازك ويقرأها…',
+  probe_media: 'يفحص مدة وجودة الملف محلياً…',
+  make_contact_sheet: 'ينشئ شبكة لقطات من الفيديو…',
+  cut_video_clip: 'يقص المقطع المحدد على جهازك…',
+  map_workspace_project: 'يحلّل بنية المشروع ويبني خريطته…',
   render_video: 'يصدّر الفيديو على جهازك…',
   publish_to_heq_link: 'يجهّز المنشور للمراجعة…',
 };
@@ -1004,6 +1018,7 @@ export function App() {
   const [tone, setTone] = useState<TonePreference>(() => rememberedStr('agent.tone', 'auto', ['auto', 'msa', 'dialect'] as const));
   const [theme, setTheme] = useState<ThemeMode>(() => rememberedStr('ui.theme', 'dark', ['dark', 'light'] as const));
   const [page, setPage] = useState<Page>('chat');
+  const [lmSession, setLmSession] = useState<{ media: PickedMediaInfo; action: DesktopDropAction } | null>(null);
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
   const [showInspector, setShowInspector] = useState(() => remembered('panel.preview', true));
   const [filesWidth, setFilesWidth] = useState(() => {
@@ -1910,7 +1925,15 @@ export function App() {
                   <span>محادثة جديدة</span>
                 </button>
 
-                {page === 'chat' && (
+                {page === 'chat' && lmSession && (
+            <DesktopLightMotionStudio
+              media={lmSession.media}
+              action={lmSession.action}
+              onExit={() => setLmSession(null)}
+            />
+          )}
+
+          {page === 'chat' && !lmSession && (
                   <>
                     <button
                       className="menu-item menu-item-row"
@@ -2075,7 +2098,13 @@ export function App() {
                   <h2 className="hello-title">
                     مرحباً، أنا <span className="gradient">هجين</span>
                   </h2>
-                  <p className="muted hello-sub">شو بدنا نعمل اليوم؟</p>
+                  <div className="lm-studio-eyebrow">استوديو HEQ الإبداعي</div>
+                  <p className="muted hello-sub">ارفع فيديو للتحويل إلى لايت موشن أو الشرح والقص، أو ابدأ بمهمة سريعة</p>
+                  <DesktopVideoDropZone
+                    onStart={(media, action) => {
+                      setLmSession({ media, action });
+                    }}
+                  />
                   <QuickStartCards onPick={(prompt) => sendText(prompt)} />
                   {status.motionReady === false && <p className="error small">ملاحظة: محرك تصدير الفيديو غير متوفر على هذا الجهاز حالياً.</p>}
                 </div>
