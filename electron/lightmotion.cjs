@@ -43,7 +43,7 @@ function runFfmpeg(args, timeoutMs = 120_000) {
 
 async function extractLocalAudio(project, sourceFilePath) {
   const id = randomUUID().slice(0, 8);
-  const relPath = `.heq/lm-audio-${id}.m4a`;
+  const relPath = `.heq/lm-audio-${id}.wav`;
   const absPath = path.join(project, relPath);
   fs.mkdirSync(path.dirname(absPath), { recursive: true });
   await runFfmpeg([
@@ -53,8 +53,8 @@ async function extractLocalAudio(project, sourceFilePath) {
     '-vn',
     '-ar', '16000',
     '-ac', '1',
-    '-c:a', 'aac',
-    '-b:a', '96k',
+    '-c:a', 'pcm_s16le',
+    '-f', 'wav',
     absPath,
   ]);
   return { relPath, absPath, sizeBytes: fs.statSync(absPath).size };
@@ -95,7 +95,7 @@ async function ingestDesktopLightMotion(app, project, { filePath, language = 'ar
   try {
     const session = readSession();
     const headers = {
-      'Content-Type': 'audio/mp4',
+      'Content-Type': 'audio/wav',
       'X-Media-Kind': 'audio',
       'X-HEQ-Client': 'desktop',
       ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
@@ -123,7 +123,7 @@ async function ingestDesktopLightMotion(app, project, { filePath, language = 'ar
   }
 
   // 2. Fallback: 100% local PC transcription via localStt.cjs (HothaifaEqbal/heq-ai-stt-lite)
-  const localRes = await transcribeWithLocalHeqStt(app, audioBuf.toString('base64'), 'audio/mp4');
+  const localRes = await transcribeWithLocalHeqStt(app, audioBuf.toString('base64'), 'audio/wav');
   if (!localRes?.ok || !localRes.text) {
     throw new Error(localRes?.error || 'stt_failed');
   }

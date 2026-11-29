@@ -363,14 +363,28 @@ async function makeContactSheet(filePath, outPath, { cols = 4, rows = 3, tileWid
   const interval = Math.max(0.15, dur / totalTiles);
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  await run(FFMPEG, [
-    '-y',
-    '-v', 'error',
-    '-i', filePath,
-    '-vf', `fps=1/${interval.toFixed(3)},scale=${Math.max(160, Math.min(640, Number(tileWidth) || 360))}:-2,tile=${cols}x${rows}`,
-    '-frames:v', '1',
-    outPath,
-  ]);
+  const w = Math.max(160, Math.min(640, Number(tileWidth) || 360));
+  try {
+    await run(FFMPEG, [
+      '-y',
+      '-v', 'error',
+      '-i', filePath,
+      '-vf', `fps=1/${interval.toFixed(3)},scale=${w}:-2,tile=${cols}x${rows}`,
+      '-frames:v', '1',
+      outPath,
+    ]);
+  } catch {
+    // Minimal bundled FFmpeg may omit the `tile` filter; fall back to a crisp mid-video PNG snapshot
+    await run(FFMPEG, [
+      '-y',
+      '-v', 'error',
+      '-ss', String((dur / 2).toFixed(2)),
+      '-i', filePath,
+      '-vf', `scale=${w * 2}:-2`,
+      '-frames:v', '1',
+      outPath,
+    ]);
+  }
 
   const buf = fs.readFileSync(outPath);
   return {
