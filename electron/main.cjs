@@ -401,6 +401,24 @@ app.whenReady().then(() => {
   });
   // A finished website opens in the user's own browser; only pages, never programs.
   ipcMain.handle('project:openPage', (event, relative) => (/\.html?$/i.test(relative) ? shell.openPath(inside(project, relative)) : null));
+  ipcMain.handle('media:probe', async (event, relative) => {
+    const { probeMedia } = require('./media.cjs');
+    return probeMedia(inside(project, relative));
+  });
+  ipcMain.handle('media:contactSheet', async (event, relative, options = {}) => {
+    const { makeContactSheet } = require('./media.cjs');
+    const outRel = options.output || `.heq/contact-sheet-${Date.now()}.png`;
+    return makeContactSheet(inside(project, relative), inside(project, outRel), options);
+  });
+  ipcMain.handle('media:cutClip', async (event, relative, options = {}) => {
+    const { cutVideoClip } = require('./media.cjs');
+    const outRel = options.output || `renders/clip-${Date.now()}.mp4`;
+    return cutVideoClip(inside(project, relative), inside(project, outRel), options);
+  });
+  ipcMain.handle('project:map', () => {
+    const { generateProjectMap } = require('./projectMap.cjs');
+    return generateProjectMap(project);
+  });
 
   ipcMain.handle('credits:get', () => api('/api/credits').then((response) => response.json()).catch(() => null));
   ipcMain.handle('agent:models', () => api('/api/agent/models').then((response) => response.json()).catch(() => null));

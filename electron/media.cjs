@@ -303,4 +303,121 @@ async function extractVideoFrames(filePath, { count = 6, seconds: wanted = null 
   return { durationSeconds, width, height, frames };
 }
 
-module.exports = { importFiles, measureAudio, serveProject, localSources, describe, extractVideoFrames };
+async function probeMedia(filePath) {
+  if (!FFMPEG) throw new Error('FFmpeg غير متوفر على هذا الجهاز.');
+  const stat = fs.statSync(filePath);
+  let durationSeconds = 0;
+  let width = 0;
+  let height = 0;
+  let fps = 0;
+  let hasVideo = false;
+  let hasAudio = false;
+  let codecVideo = '';
+  let codecAudio = '';
+
+  try {
+    await run(FFMPEG, ['-hide_banner', '-i', filePath]);
+  } catch (err) {
+    const info = String(err.message || '');
+    const durMatch = info.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    if (durMatch) {
+      durationSeconds = Number((Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3])).toFixed(2));
+    }
+    const videoLine = info.match(/Stream #[^\n]*Video:\s*([^,\s]+)[^\n]*/);
+    if (videoLine) {
+      hasVideo = true;
+      codecVideo = videoLine[1];
+      const dimMatch = videoLine[0].match(/(\d{2,5})x(\d{2,5})/);
+      if (dimMatch) {
+        width = Number(dimMatch[1]);
+        height = Number(dimMatch[2]);
+      }
+      const fpsMatch = videoLine[0].match(/(\d+(?:\.\d+)?)\s*fps/);
+      if (fpsMatch) fps = Number(fpsMatch[1]);
+    }
+    const audioLine = info.match(/Stream #[^\n]*Audio:\s*([^,\s]+)[^\n]*/);
+    if (audioLine) {
+      hasAudio = true;
+      codecAudio = audioLine[1];
+    }
+  }
+
+  return {
+    durationSeconds,
+    width,
+    height,
+    fps,
+    hasVideo,
+    hasAudio,
+    codecVideo,
+    codecAudio,
+    sizeBytes: stat.size,
+  };
+}
+
+async function makeContactSheet(filePath, outPath, { cols = 4, rows = 3, tileWidth = 360 } = {}) {
+  if (!FFMPEG) throw new Error('FFmpeg غير متوفر على هذا الجهاز.');
+  const meta = await probeMedia(filePath);
+  const totalTiles = Math.max(1, Math.min(24, Number(cols) * Number(rows)));
+  const dur = Math.max(0.5, meta.durationSeconds || 5);
+  const interval = Math.max(0.15, dur / totalTiles);
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  await run(FFMPEG, [
+    '-y',
+    '-v', 'error',
+    '-i', filePath,
+    '-vf', `fps=1/${interval.toFixed(3)},scale=${Math.max(160, Math.min(640, Number(tileWidth) || 360))}:-2,tile=${cols}x${rows}`,
+    '-frames:v', '1',
+    outPath,
+  ]);
+
+  const buf = fs.readFileSync(outPath);
+  return {
+    outPath,
+    cols,
+    rows,
+    durationSeconds: meta.durationSeconds,
+    width: meta.width,
+    height: meta.height,
+    sizeBytes: buf.length,
+    picture: buf.length <= 2_000_000 ? { second: 0, mimeType: 'image/png', data: buf.toString('base64') } : null,
+  };
+}
+
+async function cutVideoClip(filePath, outPath, { start = 0, end, reencode = true } = {}) {
+  if (!FFMPEG) throw new Error('FFmpeg غير متوفر على هذا الجهاز.');
+  const meta = await probeMedia(filePath);
+  const s = Math.max(0, Number(start) || 0);
+  const e = Number.isFinite(Number(end)) ? Math.min(meta.durationSeconds || Number(end), Number(end)) : meta.durationSeconds;
+  const dur = Math.max(0.2, Math.min(300, (e > s ? e - s : 10)));
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const args = ['-y', '-v', 'error', '-ss', String(s), '-i', filePath, '-t', String(dur)];
+  if (reencode) {
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outPath);
+  } else {
+    args.push('-c', 'copy', '-movflags', '+faststart', outPath);
+  }
+  await run(FFMPEG, args);
+  const stat = fs.statSync(outPath);
+  return {
+    outPath,
+    start: Number(s.toFixed(2)),
+    end: Number((s + dur).toFixed(2)),
+    durationSeconds: Number(dur.toFixed(2)),
+    sizeBytes: stat.size,
+  };
+}
+
+module.exports = {
+  importFiles,
+  measureAudio,
+  serveProject,
+  localSources,
+  describe,
+  extractVideoFrames,
+  probeMedia,
+  makeContactSheet,
+  cutVideoClip,
+};

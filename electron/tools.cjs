@@ -4,7 +4,8 @@ const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { SERVER, MOTION_DIR, MOTION_ENTRY, KB_DIR } = require('./config.cjs');
 const { api } = require('./session.cjs');
-const { importFiles, measureAudio, serveProject, localSources, extractVideoFrames } = require('./media.cjs');
+const { importFiles, measureAudio, serveProject, localSources, extractVideoFrames, probeMedia, makeContactSheet, cutVideoClip } = require('./media.cjs');
+const { generateProjectMap } = require('./projectMap.cjs');
 
 const MAX_READ = 300 * 1024;
 const MAX_WRITE = 800 * 1024;
@@ -800,6 +801,58 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
       timestamps: extracted.frames.map((f) => f.second),
       pictures: extracted.frames,
     };
+  }
+  if (name === 'probe_media') {
+    const target = inside(project, args.path);
+    if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      throw plain(`تعذر العثور على الملف ${args.path}.`, 'missing_media');
+    }
+    stage('يفحص خصائص ملف الفيديو أو الصوت محلياً');
+    const info = await probeMedia(target);
+    return { path: args.path, ...info };
+  }
+  if (name === 'make_contact_sheet') {
+    const target = inside(project, args.path);
+    if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      throw plain(`تعذر العثور على ملف الفيديو ${args.path}.`, 'missing_video');
+    }
+    const outRel = args.output || `.heq/contact-sheet-${Date.now()}.png`;
+    const outAbs = inside(project, outRel);
+    stage('ينشئ شبكة لقطات (Contact Sheet) من الفيديو محلياً');
+    const sheet = await makeContactSheet(target, outAbs, {
+      cols: Number(args.cols) || 4,
+      rows: Number(args.rows) || 3,
+      tileWidth: Number(args.tile_width) || 360,
+    });
+    return {
+      path: args.path,
+      output: outRel,
+      durationSeconds: sheet.durationSeconds,
+      width: sheet.width,
+      height: sheet.height,
+      cols: sheet.cols,
+      rows: sheet.rows,
+      pictures: sheet.picture ? [sheet.picture] : [],
+    };
+  }
+  if (name === 'cut_video_clip') {
+    const target = inside(project, args.path);
+    if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      throw plain(`تعذر العثور على ملف الفيديو ${args.path}.`, 'missing_video');
+    }
+    const outRel = args.output || `renders/clip-${Date.now()}.mp4`;
+    const outAbs = inside(project, outRel);
+    stage('يقص المقطع المحدد محلياً عبر FFmpeg');
+    const res = await cutVideoClip(target, outAbs, {
+      start: Number(args.start) || 0,
+      end: args.end !== undefined ? Number(args.end) : undefined,
+      reencode: args.reencode !== false,
+    });
+    return { path: args.path, output: outRel, ...res };
+  }
+  if (name === 'map_workspace_project') {
+    stage('يحلّل بنية المشروع ويبني .heq/project-map.md مع حماية .gitignore');
+    return generateProjectMap(project);
   }
   if (name === 'search_knowledge') {
     stage('يبحث في معرفة الإنتاج');
