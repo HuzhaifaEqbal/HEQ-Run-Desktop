@@ -30,7 +30,7 @@ function Scene({ kind }: { kind: Kind }) {
             <div className="qs-b qs-nav" />
             <div className="qs-b qs-hero" />
             <div className="qs-b qs-cta" />
-            <div className="qs-row"><div className="qs-b qs-card c1" /><div className="qs-b qs-card c2" /><div className="qs-b qs-card c3" /></div>
+            <div className="qs-row"><div className="qs-b qs-mini c1" /><div className="qs-b qs-mini c2" /><div className="qs-b qs-mini c3" /></div>
           </div>
         </div>
         <Marker className="m-web" />

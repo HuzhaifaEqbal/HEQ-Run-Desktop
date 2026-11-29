@@ -913,8 +913,8 @@ export const DesktopLightMotionStudio: React.FC<{
                 </select>
               </div>
             </div>
-            <div className="lm-preview-frame">
-              <div style={{ width: 1080, height: 1920, transform: 'scale(0.25)', transformOrigin: 'top left' }}>
+            <div className="lm-preview-frame" dir="ltr">
+              <div style={{ position: 'absolute', left: 0, top: 0, width: 1080, height: 1920, transform: 'scale(0.25)', transformOrigin: 'top left' }}>
                 <LightMotionFrame
                   scenes={scenes}
                   t={midTime}

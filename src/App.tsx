@@ -1925,15 +1925,7 @@ export function App() {
                   <span>محادثة جديدة</span>
                 </button>
 
-                {page === 'chat' && lmSession && (
-            <DesktopLightMotionStudio
-              media={lmSession.media}
-              action={lmSession.action}
-              onExit={() => setLmSession(null)}
-            />
-          )}
-
-          {page === 'chat' && !lmSession && (
+                {page === 'chat' && (
                   <>
                     <button
                       className="menu-item menu-item-row"
@@ -2044,6 +2036,12 @@ export function App() {
             window.heq.models().then(setModels);
           }}
           onSkillsChanged={() => window.heq.recipes().then(setRecipes)}
+        />
+      ) : lmSession ? (
+        <DesktopLightMotionStudio
+          media={lmSession.media}
+          action={lmSession.action}
+          onExit={() => setLmSession(null)}
         />
       ) : (
         <div className="app">
