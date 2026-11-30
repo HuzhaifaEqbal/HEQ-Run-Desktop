@@ -1042,6 +1042,8 @@ export function App() {
   const [floaterPos, setFloaterPos] = useState<{ x: number; y: number }>({ x: 36, y: 88 });
   const recorderRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // One audio engine for a whole spoken reply, so its sentences play back to back without clicks or hiss between them.
+  const speechCtxRef = useRef<AudioContext | null>(null);
   const ttsRunIdRef = useRef(0);
   const ttsCacheRef = useRef<Map<string, string>>(new Map());
   // When the server's voice service is down (e.g. its credits ran out), skip it until this time and use the system voice.
@@ -1562,6 +1564,10 @@ export function App() {
       } catch {}
       audioRef.current = null;
     }
+    if (speechCtxRef.current) {
+      void speechCtxRef.current.close().catch(() => {});
+      speechCtxRef.current = null;
+    }
     try {
       window.speechSynthesis?.cancel();
     } catch {}
@@ -1678,62 +1684,87 @@ export function App() {
     const firstUri = await first;
     const promises: Promise<string | null>[] = [Promise.resolve(firstUri), ...(firstUri ? chunks.slice(1).map((c) => fetchChunkAudio(c)) : [])];
 
+    // All sentences go through ONE audio engine: each is decoded and queued right after the previous one, with a
+    // short soft fade at its edges and a clean digital pause between sentences. Opening a new player and audio engine
+    // per sentence is what left gaps, clicks and a "shhh" between the parts of a long reply.
+    const ctx = new AudioContext();
+    speechCtxRef.current = ctx;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 128;
+    analyser.connect(ctx.destination);
+    const freqData = new Uint8Array(analyser.frequencyBinCount);
+    let rafId = 0;
+    const tick = () => {
+      if (ttsRunIdRef.current !== runId) return;
+      analyser.getByteFrequencyData(freqData);
+      let sum = 0;
+      for (let i = 0; i < 24; i++) sum += freqData[i];
+      setVoicePulse(Math.min(1, sum / (24 * 170)));
+      rafId = requestAnimationFrame(tick);
+    };
+    const toBuffer = async (dataUri: string) => {
+      const b64 = dataUri.slice(dataUri.indexOf(',') + 1);
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return ctx.decodeAudioData(bytes.buffer);
+    };
+    const GAP = 0.14; // the pause between sentences, in true silence
+    const FADE_IN = 0.012;
+    const FADE_OUT = 0.035;
+    let nextAt = 0;
+    let lastEnd: Promise<void> = Promise.resolve();
+
     for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
       const dataUri = cIdx < promises.length ? await promises[cIdx] : null;
       if (ttsRunIdRef.current !== runId) return;
       if (!dataUri) {
-        // Continue with the system voice from this sentence on, instead of going silent mid-reply.
+        // Continue with the system voice from this sentence on, once what is already queued has finished.
+        await lastEnd;
+        if (ttsRunIdRef.current !== runId) return;
+        if (speechCtxRef.current === ctx) {
+          speechCtxRef.current = null;
+          void ctx.close().catch(() => {});
+        }
+        cancelAnimationFrame(rafId);
         fallbackLocalSpeech(chunks.slice(cIdx).join(' '));
         return;
       }
-
-      setTtsLoadingIdx(null);
-      setSpeakingIdx(idx);
-
-      await new Promise<void>((resolve) => {
-        const audio = new Audio(dataUri);
-        audioRef.current = audio;
-
-        // Real-time audio amplitude analyser for the floating pulsing Hajeen Orb
-        let rafId = 0;
-        let audioCtx: AudioContext | null = null;
-        try {
-          const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-          if (Ctx) {
-            audioCtx = new Ctx();
-            const src = audioCtx.createMediaElementSource(audio);
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 128;
-            src.connect(analyser);
-            analyser.connect(audioCtx.destination);
-            const freqData = new Uint8Array(analyser.frequencyBinCount);
-            const tick = () => {
-              if (ttsRunIdRef.current !== runId || audio.paused || audio.ended) return;
-              analyser.getByteFrequencyData(freqData);
-              let sum = 0;
-              for (let i = 0; i < 24; i++) sum += freqData[i];
-              const level = Math.min(1, sum / (24 * 170));
-              setVoicePulse(level);
-              rafId = requestAnimationFrame(tick);
-            };
-            rafId = requestAnimationFrame(tick);
-          }
-        } catch {}
-
-        const cleanupChunk = () => {
-          if (rafId) cancelAnimationFrame(rafId);
-          if (audioCtx) void audioCtx.close().catch(() => {});
-          resolve();
-        };
-
-        audio.onended = cleanupChunk;
-        audio.onerror = cleanupChunk;
-        void audio.play().catch(cleanupChunk);
-      });
-
+      let buffer: AudioBuffer;
+      try {
+        buffer = await toBuffer(dataUri);
+      } catch {
+        continue;
+      }
       if (ttsRunIdRef.current !== runId) return;
+
+      if (cIdx === 0 || !rafId) {
+        setTtsLoadingIdx(null);
+        setSpeakingIdx(idx);
+        if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+        rafId = requestAnimationFrame(tick);
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const gain = ctx.createGain();
+      src.connect(gain);
+      gain.connect(analyser);
+      const at = Math.max(ctx.currentTime + 0.03, nextAt);
+      const end = at + buffer.duration;
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(1, at + FADE_IN);
+      gain.gain.setValueAtTime(1, Math.max(at + FADE_IN, end - FADE_OUT));
+      gain.gain.linearRampToValueAtTime(0, end);
+      src.start(at);
+      nextAt = end + GAP;
+      lastEnd = new Promise<void>((resolve) => {
+        src.onended = () => resolve();
+      });
     }
 
+    await lastEnd;
+    cancelAnimationFrame(rafId);
     if (ttsRunIdRef.current === runId) {
       stopSpeaking();
     }
