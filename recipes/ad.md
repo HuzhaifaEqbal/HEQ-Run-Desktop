@@ -12,6 +12,15 @@ Built on the user's production notes for the HEQ Werdk ads, where speech in the 
 - Ask whether it is already live in the stores. The call to action depends on it: before launch "قريباً، تابعونا" with no link and no date; after launch the store name, and a link only when the user confirms it opens for everyone.
 - Ask who the viewer is, if it is not clear.
 
+## Ask for the material (an ad is made from the real thing, never from a template)
+Send one short checklist the user can answer in one go, and say it is what makes the ad real:
+- the logo, ideally a PNG with a transparent background;
+- for an app: a short vertical screen recording of each feature to show, one file per feature; for a product, shop or service: clear photos or short clips of it;
+- the voice: their own recording of the approved lines, one file per line, or say there is none yet;
+- people or characters to appear (photos or illustrations), or permission to use HEQ Run's library characters;
+- brand colours, and the store link if it is live.
+Ask for everything in one folder, then `import_files` it and inspect each file before planning. A ready template is only for when the user asks for one.
+
 ## Script structure (20 to 40 seconds of continuous speech)
 | Part | Time | Purpose |
 |---|---|---|
