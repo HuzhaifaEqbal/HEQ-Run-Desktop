@@ -1,0 +1,50 @@
+/* Welcome showcase: the starters on the background itself, no cards. */
+.wl-show { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 4px; }
+.wl-slide {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.wl-text { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; animation: wl-in 0.5s ease both; }
+.wl-kicker { display: inline-flex; align-items: center; gap: 7px; font: 400 12px 'JetBrains Mono', monospace; color: var(--muted); }
+.wl-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--wl-accent); box-shadow: 0 0 10px var(--wl-accent); }
+.wl-title { font-size: 24px; font-weight: 700; color: var(--fg-strong); line-height: 1.5; min-height: 1.5em; }
+.wl-desc { font-size: 14.5px; color: var(--muted); line-height: 1.8; min-height: 1.8em; }
+.wl-caret { display: inline-block; width: 0.5em; height: 1em; margin-inline-start: 3px; vertical-align: -0.12em; background: var(--wl-accent); animation: wl-blink 0.9s steps(1) infinite; }
+.wl-caret.done { opacity: 0; animation: none; }
+.wl-caret.idle { opacity: 0; animation: none; }
+.hello:has(.wl-show) { width: 100%; max-width: 900px; }
+.wl-go {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line-bright);
+  font-size: 12.5px;
+  color: var(--fg);
+  transition: background 0.15s, border-color 0.15s;
+}
+.wl-slide:hover .wl-go, .wl-slide:focus-visible .wl-go { background: var(--fg-strong); color: var(--bg); border-color: var(--fg-strong); }
+.wl-art { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; direction: ltr; }
+.wl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.wl-orb { position: absolute; left: 0; top: 0; width: 120px; height: 120px; transform-origin: 50% 50%; pointer-events: none; will-change: transform; }
+.wl-orb > * { display: block; }
+.wl-dots { display: flex; gap: 8px; }
+.wl-dotbtn { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: var(--line-bright); cursor: pointer; transition: width 0.25s, background 0.25s; }
+.wl-dotbtn.on { width: 26px; background: var(--wl-accent); }
+.wl-slide:focus-visible { outline: 2px solid var(--fg-strong); outline-offset: 6px; border-radius: 18px; }
+@keyframes wl-blink { 50% { opacity: 0; } }
+@keyframes wl-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (max-width: 760px) { .wl-slide { grid-template-columns: 1fr; } .wl-art { order: -1; } }
+@media (prefers-reduced-motion: reduce) { .wl-text { animation: none; } .wl-caret { animation: none; } }

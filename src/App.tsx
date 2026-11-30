@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
 import { LiveVoice } from './LiveVoice';
 import { FileTree } from './FileTree';
-import { QuickStartCards } from './QuickStarts';
+import { WelcomeShowcase } from './welcome/WelcomeShowcase';
 import {
   DesktopLightMotionStudio,
   DesktopVideoDropZone,
@@ -2103,7 +2103,7 @@ export function App() {
                       setLmSession({ media, action });
                     }}
                   />
-                  <QuickStartCards onPick={(prompt) => sendText(prompt)} />
+                  <WelcomeShowcase onPick={(prompt) => sendText(prompt)} />
                   {status.motionReady === false && <p className="error small">ملاحظة: محرك تصدير الفيديو غير متوفر على هذا الجهاز حالياً.</p>}
                 </div>
               )}
