@@ -5,9 +5,13 @@ const { app } = require('electron');
 // The live site by default; HEQ_SERVER points the app at a local server while developing.
 const SERVER = (process.env.HEQ_SERVER || 'https://heq-run-6hf7.onrender.com').replace(/\/+$/, '');
 
-// The installed app carries its own render engine; while developing it uses the HEQ Run project beside it.
-const MOTION_DIR =
-  process.env.HEQ_MOTION_DIR || (app.isPackaged ? path.join(process.resourcesPath, 'motion') : path.resolve(__dirname, '..', '..', 'heq_run_motion', 'motion'));
+// The installed app carries its own render engine; while developing it uses the HEQ Run project:
+// the main checkout (HEQ-Run-repo beside this app's folder) when it is there, otherwise the older copy.
+const devMotionDir = () => {
+  const main = path.resolve(__dirname, '..', '..', '..', 'HEQ-Run-repo', 'motion');
+  return fs.existsSync(path.join(main, 'src', 'index.ts')) ? main : path.resolve(__dirname, '..', '..', 'heq_run_motion', 'motion');
+};
+const MOTION_DIR = process.env.HEQ_MOTION_DIR || (app.isPackaged ? path.join(process.resourcesPath, 'motion') : devMotionDir());
 
 // A bundle built ahead of time makes each render start faster; without one the engine bundles from source.
 const bundled = app.isPackaged ? path.join(MOTION_DIR, 'bundle') : path.resolve(__dirname, '..', 'build', 'motion-bundle');

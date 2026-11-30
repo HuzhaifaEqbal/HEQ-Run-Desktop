@@ -42,7 +42,7 @@
     ],
     "extraResources": [
       {
-        "from": "../heq_run_motion/motion/node_modules",
+        "from": "../../HEQ-Run-repo/motion/node_modules",
         "to": "motion/node_modules",
         "filter": [
           "**/*",
@@ -52,7 +52,7 @@
         ]
       },
       {
-        "from": "../heq_run_motion/motion/package.json",
+        "from": "../../HEQ-Run-repo/motion/package.json",
         "to": "motion/package.json"
       },
       {

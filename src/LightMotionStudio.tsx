@@ -11,6 +11,7 @@ import type {
   VideoSpec,
 } from './lightmotion/spec';
 import { LIGHTMOTION_PALETTES, LightMotionFrame } from './lightmotion/LightMotionFrame';
+import { Studio } from './studio/Studio';
 
 export type DesktopDropAction = 'lightmotion' | 'tutorial' | 'clips';
 
@@ -717,8 +718,36 @@ export const DesktopLightMotionStudio: React.FC<{
     );
   }
 
-  // Review & Local Render view
+  // The studio: preview with the voice, library, scene inspector and timeline. Renders on this computer.
   if (stage === 'review' && spec && activeScene) {
+    return (
+      <>
+        <Studio
+          spec={spec}
+          onChange={setSpec}
+          title={title}
+          onTitle={setTitle}
+          audioSrc={ingested?.localAudioRel ? `heq-file://project/${ingested.localAudioRel}` : null}
+          identity={identity}
+          onOpenIdentity={() => setShowIdModal(true)}
+          onExit={onExit}
+          onRender={() => void handleLocalRender()}
+          rendering={rendering}
+          renderProgress={renderProgress}
+          renderedPath={renderedFile?.outRel ?? null}
+          renderError={renderError}
+          onReveal={() => renderedFile && (window as any).heq.reveal(renderedFile.outRel)}
+          lookupAyah={(s, a) => (window as any).heq.lmAyah(s, a)}
+        />
+        {showIdModal && (
+          <DesktopIdentityModal initial={identity} isFreePlan={isFreePlan} saving={savingId} onSave={handleSaveIdentity} onClose={() => setShowIdModal(false)} />
+        )}
+      </>
+    );
+  }
+
+  // Older review page (kept for reference while the studio settles; no longer reached).
+  if (stage === 'review' && spec && activeScene && (false as boolean)) {
     const midTime = (activeScene.start + activeScene.end) / 2;
     const lm = spec.lightmotion;
     return (

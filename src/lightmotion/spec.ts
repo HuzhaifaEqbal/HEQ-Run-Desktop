@@ -46,6 +46,26 @@ export type LightMotionScene = {
   quranRef?: {surah: number; ayah: number; surahName?: string; partial?: boolean} | null;
   uncertain?: boolean;
   uncertainReason?: string | null;
+  // Template videos only (same as motion/src/spec.ts): the scene's own library drawings, and its character (null = none).
+  drawings?: string[];
+  lead?: string | null;
+};
+
+// A Light Motion template (HEQ Run motion/templates/tpl_*.json). Library references are "kind:id".
+export type LightMotionTemplate = {
+  schemaVersion: 1;
+  id: string;
+  name: {ar: string; en: string};
+  description: {ar: string};
+  mood: string;
+  topics: string[];
+  world: {set: string; timeOfDay: 'day' | 'sunset' | 'night' | 'dawn'; camera: string};
+  palette: {background: string; ink: string; accent: string; accent2: string; textCard: string};
+  cast: {lead: string | null; support: string[]; pose?: string; position?: 'left' | 'center' | 'right'};
+  props: {pool: string[]; maxPerScene: 1 | 2 | 3; entrance: string};
+  text: {layout: string; font: string; size: 's' | 'm' | 'l' | 'xl'; highlight: string; align: 'center' | 'start'};
+  motion: {transition: string; pace: 'slow' | 'medium' | 'fast'; sceneSeconds: [number, number]};
+  decor: {frame: string; particles: string; overlay: string};
 };
 
 export type Camera = 'still' | 'zoomIn' | 'zoomOut' | 'panUp';
@@ -209,6 +229,7 @@ export type VideoSpec = {
     voiceId?: string;
     duration?: number;
     world?: LightMotionWorld;
+    template?: LightMotionTemplate;
     visualStyle?: LightMotionVisualStyle;
     characterStyle?: LightMotionCharacterStyle;
   };
