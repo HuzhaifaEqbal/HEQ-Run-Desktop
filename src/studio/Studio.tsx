@@ -1,7 +1,8 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {TemplateFrame, sceneDrawings} from '@motion/lightmotion/TemplateFrame';
+import {layerBox, layerStateAt, type LayerState} from '@motion/lightmotion/Layers';
 import {LightMotionFrame} from '../lightmotion/LightMotionFrame';
-import type {LightMotionIdentity, LightMotionScene, LightMotionTemplate, VideoSpec} from '../lightmotion/spec';
+import type {LightMotionIdentity, LightMotionLayer, LightMotionScene, LightMotionTemplate, VideoSpec} from '../lightmotion/spec';
 import {
   ALIGNS, CAMERAS, CHARACTER_ITEMS, DRAWING_ITEMS, ENTRANCES, FONTS, FRAMES, HIGHLIGHTS, LAYOUTS, OVERLAYS, PACES, PALETTES,
   PARTICLES, POSES, POSITIONS, SET_ITEMS, SIZES, TEMPLATES, TIMES, TRANSITIONS, matches, nameOf, type Item, type Option,
@@ -92,17 +93,24 @@ const Search: React.FC<{value: string; onChange: (v: string) => void}> = ({value
   </label>
 );
 
-const Grid: React.FC<{items: Item[]; selected: (v: string) => boolean; onPick: (v: string) => void; render: (item: Item) => React.ReactNode; page?: number}> = ({items, selected, onPick, render, page = 48}) => {
+const Grid: React.FC<{items: Item[]; selected: (v: string) => boolean; onPick: (v: string) => void; render: (item: Item) => React.ReactNode; page?: number; onAdd?: (v: string) => void}> = ({items, selected, onPick, render, page = 48, onAdd}) => {
   const [shown, setShown] = useState(page);
   useEffect(() => setShown(page), [items.length, page]);
   return (
     <>
       <div className="st-grid">
         {items.slice(0, shown).map((item) => (
-          <button key={item.value} type="button" className={`st-tile ${selected(item.value) ? 'on' : ''}`} onClick={() => onPick(item.value)} title={item.ar} aria-pressed={selected(item.value)}>
-            <span className="st-tile-art">{render(item)}</span>
-            <span className="st-tile-name">{item.ar}</span>
-          </button>
+          <div key={item.value} className={`st-tile ${selected(item.value) ? 'on' : ''}`}>
+            <button type="button" className="st-tile-main" onClick={() => onPick(item.value)} title={item.ar} aria-pressed={selected(item.value)}>
+              <span className="st-tile-art">{render(item)}</span>
+              <span className="st-tile-name">{item.ar}</span>
+            </button>
+            {onAdd && (
+              <button type="button" className="st-add" onClick={() => onAdd(item.value)} title="أضفها طبقة حرة فوق الفيديو" aria-label={`أضف ${item.ar} طبقة فوق الفيديو`}>
+                <Svg d="M12 5v14M5 12h14" size={14} />
+              </button>
+            )}
+          </div>
         ))}
       </div>
       {shown < items.length && (
@@ -262,6 +270,59 @@ export const Studio: React.FC<StudioProps> = (props) => {
     if (audio.current) audio.current.currentTime = v;
   };
 
+  // ----- Free layers: texts, drawings and characters placed anywhere, at any time -----
+  const layers: LightMotionLayer[] = spec.lightmotion?.layers ?? [];
+  const setLayers = (next: LightMotionLayer[], record = true) => commit({...spec, lightmotion: {...(spec.lightmotion || {identity}), layers: next}}, record);
+  const [layerId, setLayerId] = useState<string | null>(null);
+  const layer = layers.find((l) => l.id === layerId) ?? null;
+  const newId = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const addLayer = (kind: LightMotionLayer['kind'], value: string) => {
+    const start = Number(Math.min(t, Math.max(0, duration - 0.5)).toFixed(2));
+    const l: LightMotionLayer = {
+      id: newId(),
+      kind,
+      value,
+      start,
+      end: Number(Math.min(duration, start + 3).toFixed(2)),
+      x: 540,
+      y: kind === 'text' ? 640 : kind === 'character' ? 1200 : 1000,
+      scale: 1,
+      rotation: 0,
+      opacity: 1,
+      enter: 'pop',
+      ...(kind === 'text' ? {text: {font: template?.text.font ?? 'Cairo', size: 84, color: '#FFFFFF', background: null, bold: true}} : {}),
+      ...(kind === 'character' ? {pose: 'stand'} : {}),
+    };
+    setLayers([...layers, l]);
+    setLayerId(l.id);
+  };
+  const updateLayer = (id: string, patch: Partial<LightMotionLayer>, record = true) => setLayers(layers.map((l) => (l.id === id ? {...l, ...patch} : l)), record);
+  // Moving, sizing or turning a layer that has keyframes changes (or adds) the keyframe at the playhead, like video editors.
+  const transformLayer = (l: LightMotionLayer, patch: Partial<LayerState>, record = true) => {
+    const keys = l.keyframes;
+    if (!keys?.length) return updateLayer(l.id, patch, record);
+    const local = clamp(t - l.start, 0, l.end - l.start);
+    const k = {...layerStateAt(l, local), ...patch, t: Number(local.toFixed(2))};
+    const i = keys.findIndex((x) => Math.abs(x.t - local) < 0.05);
+    updateLayer(l.id, {keyframes: i >= 0 ? keys.map((x, j) => (j === i ? k : x)) : [...keys, k].sort((a, b) => a.t - b.t)}, record);
+  };
+  const addKeyframe = (l: LightMotionLayer) => {
+    const local = clamp(t - l.start, 0, l.end - l.start);
+    const start = {t: 0, x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, opacity: l.opacity};
+    const keys = l.keyframes?.length ? l.keyframes : local > 0.05 ? [start] : [];
+    if (keys.some((k) => Math.abs(k.t - local) < 0.05)) return;
+    updateLayer(l.id, {keyframes: [...keys, {...layerStateAt(l, local), t: Number(local.toFixed(2))}].sort((a, b) => a.t - b.t)});
+  };
+  const removeLayer = (id: string) => {
+    setLayers(layers.filter((l) => l.id !== id));
+    setLayerId(null);
+  };
+  const duplicateLayer = (l: LightMotionLayer) => {
+    const copy = {...l, id: newId(), x: l.x + 40, y: l.y + 40, keyframes: l.keyframes?.map((k) => ({...k, x: k.x + 40, y: k.y + 40}))};
+    setLayers([...layers, copy]);
+    setLayerId(copy.id);
+  };
+
   // ----- Selection follows the playhead while playing -----
   const [selected, setSelected] = useState(0);
   const sceneAt = (time: number) => Math.max(0, scenes.findIndex((s) => time >= s.start && time < s.end));
@@ -271,6 +332,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
   const scene = scenes[selected] ?? scenes[0];
   const selectScene = (idx: number) => {
     setSelected(idx);
+    setLayerId(null);
     if (!playing && scenes[idx]) seek(scenes[idx].start + 0.01);
   };
 
@@ -318,6 +380,14 @@ export const Studio: React.FC<StudioProps> = (props) => {
       } else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
         e.preventDefault();
         redo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && layer) {
+        e.preventDefault();
+        removeLayer(layer.id);
+      } else if (mod && e.key.toLowerCase() === 'd' && layer) {
+        e.preventDefault();
+        duplicateLayer(layer);
+      } else if (e.key === 'Escape') {
+        setLayerId(null);
       } else if (e.key.toLowerCase() === 's' && !mod) {
         e.preventDefault();
         splitAtPlayhead();
@@ -343,6 +413,44 @@ export const Studio: React.FC<StudioProps> = (props) => {
     ro.observe(node);
     return () => ro.disconnect();
   }, []);
+
+  // ----- Dragging layers on the preview -----
+  const overlay = useRef<HTMLDivElement>(null);
+  const hitDrag = useRef<{id: string; mode: 'move' | 'scale' | 'rotate'; px: number; py: number; st: LayerState; cx: number; cy: number} | null>(null);
+  const onHitDown = (l: LightMotionLayer, mode: 'move' | 'scale' | 'rotate') => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (playing) pause();
+    overlay.current?.setPointerCapture(e.pointerId);
+    setLayerId(l.id);
+    const st = layerStateAt(l, clamp(t - l.start, 0, l.end - l.start));
+    const r = overlay.current!.getBoundingClientRect();
+    hitDrag.current = {id: l.id, mode, px: e.clientX, py: e.clientY, st, cx: r.left + st.x * scale, cy: r.top + st.y * scale};
+    dragStart.current = spec;
+  };
+  const onOverlayMove = (e: React.PointerEvent) => {
+    const d = hitDrag.current;
+    const l = d && layers.find((x) => x.id === d.id);
+    if (!d || !l) return;
+    if (d.mode === 'move') {
+      transformLayer(l, {x: Math.round(d.st.x + (e.clientX - d.px) / scale), y: Math.round(d.st.y + (e.clientY - d.py) / scale)}, false);
+    } else if (d.mode === 'scale') {
+      const from = Math.hypot(d.px - d.cx, d.py - d.cy) || 1;
+      const now = Math.hypot(e.clientX - d.cx, e.clientY - d.cy);
+      transformLayer(l, {scale: Number(clamp(d.st.scale * (now / from), 0.1, 6).toFixed(3))}, false);
+    } else {
+      const a0 = Math.atan2(d.py - d.cy, d.px - d.cx);
+      const a1 = Math.atan2(e.clientY - d.cy, e.clientX - d.cx);
+      let deg = d.st.rotation + ((a1 - a0) * 180) / Math.PI;
+      if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+      transformLayer(l, {rotation: Math.round(deg)}, false);
+    }
+  };
+  const onOverlayUp = () => {
+    if (!hitDrag.current) return;
+    hitDrag.current = null;
+    if (dragStart.current && dragStart.current !== spec) commit(spec, true);
+    else dragStart.current = null;
+  };
 
   // ----- Library panel -----
   const [tab, setTab] = useState<Tab>(template ? 'templates' : 'templates');
@@ -449,14 +557,16 @@ export const Studio: React.FC<StudioProps> = (props) => {
               items={CHARACTER_ITEMS.filter((i) => matches(i, query))}
               selected={(v) => currentLead === v}
               onPick={(v) => pickCharacter(v)}
+              onAdd={(v) => addLayer('character', v)}
               render={(i) => <LibThumb value={i.value} size={92} palette={palette} />}
             />
+            <p className="st-hint">زر + على أي شخصية يضيفها طبقة حرة فوق الفيديو عند المؤشر، تحركها وتكبّرها كما تريد.</p>
           </>
         )}
 
         {tab === 'drawings' && template && (
           <>
-            <p className="st-hint">رسومات المشهد {selected + 1}: اختر حتى {template.props.maxPerScene}.</p>
+            <p className="st-hint">اضغط رسمة لتضعها في المشهد {selected + 1} (حتى {template.props.maxPerScene})، أو زر + لتضيفها طبقة حرة فوق الفيديو عند المؤشر.</p>
             <Field label="طريقة الدخول"><Chips options={ENTRANCES} value={template.props.entrance} onPick={(id) => patchTemplate('props', {entrance: id})} /></Field>
             <Field label="عدد الرسومات في كل مشهد"><Chips options={[{id: '1', ar: '1'}, {id: '2', ar: '2'}, {id: '3', ar: '3'}]} value={String(template.props.maxPerScene)} onPick={(id) => patchTemplate('props', {maxPerScene: Number(id) as 1 | 2 | 3})} /></Field>
             <Search value={query} onChange={setQuery} />
@@ -464,6 +574,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
               items={DRAWING_ITEMS.filter((i) => matches(i, query)).sort((a, b) => Number(template.props.pool.includes(b.value)) - Number(template.props.pool.includes(a.value)))}
               selected={(v) => drawingsOfScene.includes(v)}
               onPick={toggleDrawing}
+              onAdd={(v) => addLayer('drawing', v)}
               render={(i) => <LibThumb value={i.value} size={92} palette={palette} />}
             />
           </>
@@ -543,7 +654,69 @@ export const Studio: React.FC<StudioProps> = (props) => {
     }
   };
 
-  const inspector = scene && (
+  const layerNow = layer ? layerStateAt(layer, clamp(t - layer.start, 0, layer.end - layer.start)) : null;
+  const layerInspector = layer && layerNow && (
+    <aside className="st-panel st-inspector">
+      <div className="st-panel-head">
+        <strong>{layer.kind === 'text' ? 'طبقة نص' : layer.kind === 'drawing' ? `رسمة: ${nameOf(layer.value)}` : `شخصية: ${nameOf(layer.value)}`}</strong>
+        <button type="button" className="st-icon" onClick={() => setLayerId(null)} aria-label="إغلاق"><Svg d={I.x} size={15} /></button>
+      </div>
+      <div className="st-panel-body">
+        {layer.kind === 'text' && layer.text && (
+          <>
+            <Field label="النص">
+              <textarea className="st-input st-textarea" dir="auto" rows={3} value={layer.value} onChange={(e) => updateLayer(layer.id, {value: e.target.value})} />
+            </Field>
+            <Field label="الخط"><Chips options={FONTS} value={layer.text.font} onPick={(id) => updateLayer(layer.id, {text: {...layer.text!, font: id}})} font /></Field>
+            <Field label={`الحجم ${Math.round(layer.text.size)}`}>
+              <input type="range" min={24} max={200} value={layer.text.size} onChange={(e) => updateLayer(layer.id, {text: {...layer.text!, size: Number(e.target.value)}})} />
+            </Field>
+            <div className="st-row st-wrap">
+              <label className="st-color"><input type="color" value={layer.text.color} onChange={(e) => updateLayer(layer.id, {text: {...layer.text!, color: e.target.value.toUpperCase()}})} /><span>لون النص</span></label>
+              <label className="st-color"><input type="color" value={layer.text.background ?? '#000000'} onChange={(e) => updateLayer(layer.id, {text: {...layer.text!, background: e.target.value.toUpperCase()}})} /><span>الخلفية</span></label>
+              {layer.text.background && <button type="button" className="st-link" onClick={() => updateLayer(layer.id, {text: {...layer.text!, background: null}})}>بدون خلفية</button>}
+              <button type="button" className={`st-chip ${layer.text.bold ? 'on' : ''}`} onClick={() => updateLayer(layer.id, {text: {...layer.text!, bold: !layer.text!.bold}})}>عريض</button>
+            </div>
+          </>
+        )}
+        {layer.kind === 'character' && <Field label="الوقفة"><Chips options={POSES} value={layer.pose ?? 'stand'} onPick={(id) => updateLayer(layer.id, {pose: id})} /></Field>}
+        <Field label="الوقت (بالثواني)">
+          <div className="st-row">
+            <input className="st-input st-num" type="number" step={0.1} min={0} value={layer.start} onChange={(e) => updateLayer(layer.id, {start: clamp(Number(e.target.value), 0, layer.end - 0.2)})} aria-label="البداية" />
+            <span className="st-muted">إلى</span>
+            <input className="st-input st-num" type="number" step={0.1} min={0} value={layer.end} onChange={(e) => updateLayer(layer.id, {end: clamp(Number(e.target.value), layer.start + 0.2, duration)})} aria-label="النهاية" />
+          </div>
+        </Field>
+        <Field label={`الحجم ${Math.round(layerNow.scale * 100)}%`}>
+          <input type="range" min={10} max={400} value={Math.round(layerNow.scale * 100)} onChange={(e) => transformLayer(layer, {scale: Number(e.target.value) / 100})} />
+        </Field>
+        <Field label={`الدوران ${Math.round(layerNow.rotation)}°`}>
+          <input type="range" min={-180} max={180} value={Math.round(layerNow.rotation)} onChange={(e) => transformLayer(layer, {rotation: Number(e.target.value)})} />
+        </Field>
+        <Field label={`الشفافية ${Math.round(layerNow.opacity * 100)}%`}>
+          <input type="range" min={0} max={100} value={Math.round(layerNow.opacity * 100)} onChange={(e) => transformLayer(layer, {opacity: Number(e.target.value) / 100})} />
+        </Field>
+        <Field label="الدخول"><Chips options={[{id: 'none', ar: 'مباشر'}, ...ENTRANCES]} value={layer.enter} onPick={(id) => updateLayer(layer.id, {enter: id})} /></Field>
+        <Field label="نقاط الحركة" hint="أضف نقطة، ثم انقل المؤشر وغيّر المكان أو الحجم: الطبقة تتحرك بين النقاط وحدها.">
+          <div className="st-row st-wrap">
+            {(layer.keyframes ?? []).map((k, i) => (
+              <span key={i} className="st-pill">
+                <button type="button" className="st-key-go" onClick={() => seek(layer.start + k.t)}>{fmt(layer.start + k.t)}</button>
+                <button type="button" aria-label="احذف النقطة" onClick={() => updateLayer(layer.id, {keyframes: layer.keyframes!.filter((_, j) => j !== i)})}><Svg d={I.x} size={12} /></button>
+              </span>
+            ))}
+            <button type="button" className="st-btn-sm" disabled={t < layer.start || t > layer.end} onClick={() => addKeyframe(layer)}>أضف نقطة عند المؤشر</button>
+          </div>
+        </Field>
+        <div className="st-row">
+          <button type="button" className="st-btn-sm" onClick={() => duplicateLayer(layer)}>نسخ (Ctrl+D)</button>
+          <button type="button" className="st-btn-sm st-danger" onClick={() => removeLayer(layer.id)}>احذف الطبقة</button>
+        </div>
+      </div>
+    </aside>
+  );
+
+  const inspector = layerInspector || scene && (
     <aside className="st-panel st-inspector">
       <div className="st-panel-head">
         <strong>المشهد {selected + 1}</strong>
@@ -630,7 +803,28 @@ export const Studio: React.FC<StudioProps> = (props) => {
     dragging.current = i;
     dragStart.current = spec;
   };
+  // Layer blocks: drag the body to move a layer in time, its edges to change when it starts or ends.
+  const layerDrag = useRef<{id: string; mode: 'move' | 'start' | 'end'; x: number; start: number; end: number} | null>(null);
+  const onLayerDown = (l: LightMotionLayer, mode: 'move' | 'start' | 'end') => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setLayerId(l.id);
+    layerDrag.current = {id: l.id, mode, x: e.clientX, start: l.start, end: l.end};
+    dragStart.current = spec;
+  };
   const onBoundaryMove = (e: React.PointerEvent) => {
+    const ld = layerDrag.current;
+    if (ld) {
+      const dt = (e.clientX - ld.x) / pps;
+      const len = ld.end - ld.start;
+      const r = (v: number) => Number(v.toFixed(2));
+      if (ld.mode === 'move') {
+        const s = clamp(ld.start + dt, 0, Math.max(0, duration - len));
+        updateLayer(ld.id, {start: r(s), end: r(s + len)}, false);
+      } else if (ld.mode === 'start') updateLayer(ld.id, {start: r(clamp(ld.start + dt, 0, ld.end - 0.2))}, false);
+      else updateLayer(ld.id, {end: r(clamp(ld.end + dt, ld.start + 0.2, duration))}, false);
+      return;
+    }
     const i = dragging.current;
     if (i === null) return;
     const a = scenes[i];
@@ -639,6 +833,12 @@ export const Studio: React.FC<StudioProps> = (props) => {
     setScenes(scenes.map((s, k) => (k === i ? {...s, end: at} : k === i + 1 ? {...s, start: at} : s)), false);
   };
   const onBoundaryUp = () => {
+    if (layerDrag.current) {
+      layerDrag.current = null;
+      if (dragStart.current && dragStart.current !== spec) commit(spec, true);
+      else dragStart.current = null;
+      return;
+    }
     if (dragging.current === null) return;
     dragging.current = null;
     if (dragStart.current) commit(spec, true);
@@ -647,6 +847,18 @@ export const Studio: React.FC<StudioProps> = (props) => {
     const step = pps >= 80 ? 1 : pps >= 30 ? 2 : pps >= 15 ? 5 : 10;
     return Array.from({length: Math.floor(duration / step) + 1}, (_, i) => i * step);
   }, [pps, duration]);
+  // Layers that overlap in time go on separate lanes.
+  const lanes = useMemo(() => {
+    const ends: number[] = [];
+    const lane: Record<string, number> = {};
+    [...layers].sort((a, b) => a.start - b.start).forEach((l) => {
+      let i = ends.findIndex((e) => e <= l.start + 0.01);
+      if (i < 0) i = ends.push(0) - 1;
+      ends[i] = l.end;
+      lane[l.id] = i;
+    });
+    return {lane, count: Math.max(1, ends.length)};
+  }, [layers]);
   const wordsOf = (sc: LightMotionScene) => {
     const ws = sc.ar.split(/\s+/).filter(Boolean);
     if (sc.words && sc.words.length === ws.length) return sc.words.map((w) => ({w: w.w, s: w.s}));
@@ -664,6 +876,9 @@ export const Studio: React.FC<StudioProps> = (props) => {
         <button type="button" className="st-icon" onClick={() => seek(scenes[Math.min(scenes.length - 1, sceneAt(t) + 1)]?.start ?? duration)} aria-label="المشهد التالي"><Svg d={I.prev} /></button>
         <span className="st-time" dir="ltr">{fmt(t)} / {fmt(duration)}</span>
         <span className="st-gap" />
+        <button type="button" className="st-tool" onClick={() => addLayer('text', 'نص جديد')} title="أضف نصًا حرًا فوق الفيديو عند المؤشر"><Svg d="M12 5v14M5 12h14" size={16} /> نص</button>
+        <button type="button" className="st-tool" onClick={() => setTab('drawings')} title="أضف رسمة من المكتبة"><Svg d="M12 5v14M5 12h14" size={16} /> رسمة</button>
+        <button type="button" className="st-tool" onClick={() => { setCastScope('video'); setTab('characters'); }} title="أضف شخصية من المكتبة"><Svg d="M12 5v14M5 12h14" size={16} /> شخصية</button>
         <button type="button" className="st-tool" onClick={splitAtPlayhead} title="قسّم المشهد عند المؤشر (S)"><Svg d={I.split} size={16} /> قسّم</button>
         <button type="button" className="st-tool" disabled={selected >= scenes.length - 1} onClick={mergeNext} title="ادمج المشهد المحدد مع التالي"><Svg d={I.merge} size={16} /> ادمج</button>
         <label className="st-zoom" title="تكبير الخط الزمني">
@@ -694,6 +909,25 @@ export const Studio: React.FC<StudioProps> = (props) => {
             ))}
             {scenes.slice(0, -1).map((sc, i) => (
               <span key={`h${i}`} className="st-handle" style={{left: sc.end * pps - 5}} onPointerDown={onBoundaryDown(i)} title="اسحب لتغيير توقيت المشهدين" />
+            ))}
+          </div>
+          <div className="st-track st-track-layers" style={{height: lanes.count * 26 + 8}}>
+            {!layers.length && <span className="st-track-empty">طبقات حرة: أضف نصًا أو رسمة أو شخصية بزر +</span>}
+            {layers.map((l) => (
+              <div
+                key={l.id}
+                className={`st-layer ${l.id === layerId ? 'on' : ''} st-layer-${l.kind}`}
+                style={{left: l.start * pps, width: Math.max(6, (l.end - l.start) * pps), top: 4 + lanes.lane[l.id] * 26}}
+                onPointerDown={onLayerDown(l, 'move')}
+                title={l.kind === 'text' ? l.value : nameOf(l.value)}
+              >
+                <span className="st-layer-edge" onPointerDown={onLayerDown(l, 'start')} />
+                <span className="st-layer-name" dir="rtl">{l.kind === 'text' ? l.value : nameOf(l.value)}</span>
+                {(l.keyframes ?? []).map((k, i) => (
+                  <span key={i} className="st-key" style={{left: k.t * pps - 4}} />
+                ))}
+                <span className="st-layer-edge end" onPointerDown={onLayerDown(l, 'end')} />
+              </div>
             ))}
           </div>
           <div className="st-track st-track-words">
@@ -744,7 +978,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
         <div className="st-canvas" dir="ltr" style={{width: 1080 * scale, height: 1920 * scale}}>
           <div style={{width: 1080, height: 1920, transform: `scale(${scale})`, transformOrigin: 'top left'}}>
             {template ? (
-              <TemplateFrame template={template} scenes={scenes} t={t} identity={identity} speakerName={spec.lightmotion?.speakerName} showWatermark={Boolean(spec.watermark || identity.showWatermark)} />
+              <TemplateFrame template={template} scenes={scenes} t={t} identity={identity} speakerName={spec.lightmotion?.speakerName} showWatermark={Boolean(spec.watermark || identity.showWatermark)} layers={layers} stillLayers={!playing} />
             ) : (
               <LightMotionFrame
                 scenes={scenes}
@@ -757,6 +991,33 @@ export const Studio: React.FC<StudioProps> = (props) => {
                 characterStyle={spec.lightmotion?.characterStyle || 'thobe'}
               />
             )}
+          </div>
+          {/* Hit boxes for the layers on screen: click to select, drag to move, corner to resize, top knob to turn. */}
+          <div ref={overlay} className="st-overlay" onPointerDown={() => setLayerId(null)} onPointerMove={onOverlayMove} onPointerUp={onOverlayUp}>
+            {layers
+              .filter((l) => t >= l.start && t < l.end)
+              .map((l) => {
+                const st = layerStateAt(l, t - l.start);
+                const box = layerBox(l);
+                const w = box.w * st.scale * scale;
+                const h = box.h * st.scale * scale;
+                const on = l.id === layerId;
+                return (
+                  <div
+                    key={l.id}
+                    className={`st-hit ${on ? 'on' : ''}`}
+                    style={{left: st.x * scale - w / 2, top: st.y * scale - h / 2, width: w, height: h, transform: `rotate(${st.rotation}deg)`}}
+                    onPointerDown={onHitDown(l, 'move')}
+                  >
+                    {on && (
+                      <>
+                        <span className="st-hit-scale" onPointerDown={onHitDown(l, 'scale')} title="اسحب لتكبير أو تصغير" />
+                        <span className="st-hit-rotate" onPointerDown={onHitDown(l, 'rotate')} title="اسحب لتدوير" />
+                      </>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         </div>
       </main>

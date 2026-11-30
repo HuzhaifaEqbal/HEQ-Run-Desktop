@@ -5,7 +5,7 @@
   height: 100%;
   min-height: 0;
   grid-template-columns: 340px minmax(0, 1fr) 320px;
-  grid-template-rows: auto minmax(0, 1fr) 248px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: 'top top top' 'lib stage insp' 'tl tl tl';
   background: var(--bg);
   color: var(--fg);
@@ -125,7 +125,12 @@
 
 .st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 12px 10px; }
 .st-grid-tpl { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
-.st-tile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; min-width: 0; }
+.st-tile, .st-tile-main { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--fg); cursor: pointer; min-width: 0; }
+.st-tile { position: relative; }
+.st-tile-main { width: 100%; font: inherit; }
+.st-add { position: absolute; top: 6px; inset-inline-start: 6px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(0, 0, 0, 0.62); color: #fff; cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+.st-tile:hover .st-add, .st-add:focus-visible { opacity: 1; }
+.st-add:hover { background: #fff; color: #000; }
 .st-tile-art {
   position: relative;
   display: grid;
@@ -153,16 +158,16 @@
 
 /* ---------- Preview ---------- */
 .st-stage { grid-area: stage; min-height: 0; min-width: 0; display: grid; place-items: center; padding: 14px; overflow: hidden; background: radial-gradient(60% 60% at 50% 40%, rgba(255, 255, 255, 0.04), transparent); }
-.st-canvas { overflow: hidden; border-radius: 18px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line); background: #000; }
+.st-canvas { position: relative; overflow: hidden; border-radius: 18px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line); background: #000; }
 
 /* ---------- Timeline ---------- */
-.st-timeline { grid-area: tl; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--glass-strong); }
+.st-timeline { grid-area: tl; min-height: 0; max-height: 46vh; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--glass-strong); }
 .st-tl-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .st-play { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 999px; border: 0; background: var(--btn-primary-bg); color: var(--btn-primary-fg); cursor: pointer; }
 .st-time { font: 500 12.5px 'JetBrains Mono', monospace; color: var(--fg); min-width: 110px; text-align: center; }
 .st-zoom { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
 .st-zoom input { width: 120px; accent-color: #fff; }
-.st-tl-scroll { flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; padding: 0 14px; }
+.st-tl-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 14px; }
 .st-tl-inner { position: relative; height: 100%; min-width: 100%; }
 .st-ruler { position: relative; height: 22px; border-bottom: 1px solid var(--line); cursor: ew-resize; }
 .st-tick { position: absolute; top: 4px; font: 400 10px 'JetBrains Mono', monospace; color: var(--subtle); padding-left: 3px; border-left: 1px solid var(--line-bright); height: 14px; }
@@ -200,3 +205,41 @@
 .st-word:hover { color: var(--fg-strong); }
 .st-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff4d4d; pointer-events: none; z-index: 3; }
 .st-playhead::before { content: ''; position: absolute; top: 0; left: -5px; width: 12px; height: 12px; border-radius: 3px 3px 6px 6px; background: #ff4d4d; }
+
+/* ---------- Free layers ---------- */
+.st-danger { color: var(--bad); border-color: var(--bad-border); }
+.st-key-go { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.st-panel-body input[type='range'] { width: 100%; accent-color: #fff; }
+
+.st-overlay { position: absolute; inset: 0; }
+.st-hit { position: absolute; box-sizing: border-box; border: 1px dashed transparent; border-radius: 6px; cursor: move; }
+.st-hit:hover { border-color: rgba(255, 255, 255, 0.55); }
+.st-hit.on { border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
+.st-hit-scale { position: absolute; right: -8px; bottom: -8px; width: 14px; height: 14px; border-radius: 4px; background: #fff; border: 1px solid #000; cursor: nwse-resize; }
+.st-hit-rotate { position: absolute; left: 50%; top: -30px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; border: 1px solid #000; cursor: grab; }
+.st-hit-rotate::after { content: ''; position: absolute; left: 6px; top: 14px; width: 1.5px; height: 16px; background: #fff; }
+
+.st-track-layers { position: relative; }
+.st-track-empty { position: absolute; top: 8px; left: 6px; font-size: 11px; color: var(--subtle); }
+.st-layer {
+  position: absolute;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+  font-size: 11px;
+  cursor: grab;
+}
+.st-layer-text { background: rgba(167, 139, 250, 0.28); border-color: rgba(167, 139, 250, 0.65); }
+.st-layer-drawing { background: rgba(45, 212, 191, 0.22); border-color: rgba(45, 212, 191, 0.6); }
+.st-layer-character { background: rgba(251, 191, 36, 0.22); border-color: rgba(251, 191, 36, 0.6); }
+.st-layer.on { background: #fff; color: #000; border-color: #fff; }
+.st-layer:active { cursor: grabbing; }
+.st-layer-edge { flex: none; width: 7px; height: 100%; cursor: ew-resize; background: rgba(255, 255, 255, 0.18); }
+.st-layer.on .st-layer-edge { background: rgba(0, 0, 0, 0.18); }
+.st-layer-name { flex: 1; min-width: 0; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.st-key { position: absolute; top: 7px; width: 8px; height: 8px; transform: rotate(45deg); background: #fff; border: 1px solid #000; pointer-events: none; }

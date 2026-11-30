@@ -12,8 +12,16 @@ declare module '@motion/lightmotion/TemplateFrame' {
     speakerName?: string;
     showWatermark: boolean;
     revealAllWords?: boolean;
+    layers?: any[];
+    stillLayers?: boolean;
   }>;
   export function sceneDrawings(template: any, scenes: any[], index: number): string[];
+}
+
+declare module '@motion/lightmotion/Layers' {
+  export type LayerState = {x: number; y: number; scale: number; rotation: number; opacity: number};
+  export function layerStateAt(layer: any, local: number): LayerState;
+  export function layerBox(layer: any): {w: number; h: number};
 }
 
 declare module '@motion/characterEngine' {

@@ -51,6 +51,25 @@ export type LightMotionScene = {
   lead?: string | null;
 };
 
+// A free layer over the video (same as motion/src/spec.ts): a text, a library drawing or character, with keyframes.
+export type LightMotionKeyframe = {t: number; x: number; y: number; scale: number; rotation: number; opacity: number};
+export type LightMotionLayer = {
+  id: string;
+  kind: 'text' | 'drawing' | 'character';
+  value: string;
+  start: number;
+  end: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+  enter: string;
+  pose?: string;
+  text?: {font: string; size: number; color: string; background: string | null; bold: boolean};
+  keyframes?: LightMotionKeyframe[];
+};
+
 // A Light Motion template (HEQ Run motion/templates/tpl_*.json). Library references are "kind:id".
 export type LightMotionTemplate = {
   schemaVersion: 1;
@@ -230,6 +249,7 @@ export type VideoSpec = {
     duration?: number;
     world?: LightMotionWorld;
     template?: LightMotionTemplate;
+    layers?: LightMotionLayer[];
     visualStyle?: LightMotionVisualStyle;
     characterStyle?: LightMotionCharacterStyle;
   };
