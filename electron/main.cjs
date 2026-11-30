@@ -114,6 +114,50 @@ function projectState() {
   return { dir: project, name: path.basename(project), files: listFiles(project) };
 }
 
+// Live voice: Hajeen floats in a small transparent window above every app (the user drags it anywhere, even outside
+// HEQ Run). It runs the real-time voice session itself; tasks and the agent's progress travel through here.
+let liveWin = null;
+function openLiveWindow(voice) {
+  if (liveWin && !liveWin.isDestroyed()) {
+    liveWin.show();
+    return;
+  }
+  const { screen } = require('electron');
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = 340;
+  const height = 420;
+  liveWin = new BrowserWindow({
+    width,
+    height,
+    x: area.x + area.width - width - 24,
+    y: area.y + area.height - height - 24,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    title: 'هجين',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+  });
+  liveWin.setAlwaysOnTop(true, 'floating');
+  liveWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  liveWin.removeMenu();
+  liveWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: `live-overlay=${encodeURIComponent(voice || 'Charon')}` });
+  liveWin.on('closed', () => {
+    liveWin = null;
+    if (win && !win.isDestroyed()) win.webContents.send('live:closed');
+  });
+}
+function closeLiveWindow() {
+  if (liveWin && !liveWin.isDestroyed()) liveWin.close();
+  liveWin = null;
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1360,
@@ -467,6 +511,43 @@ app.whenReady().then(() => {
       return { ok: false, error: 'تعذر الاتصال بخدمة تحويل الصوت' };
     }
   });
+  // Real-time live voice (floating window): open/close it, get a one-use session token from the server (locked to
+  // the chosen voice, which the plan must allow), and relay tasks to the chat and the agent's progress back.
+  ipcMain.handle('live:open', (event, voice) => {
+    openLiveWindow(voice);
+    return { ok: true };
+  });
+  ipcMain.handle('live:close', () => {
+    closeLiveWindow();
+    return { ok: true };
+  });
+  ipcMain.handle('live:token', async (event, voice) => {
+    try {
+      const response = await api('/api/agent/live-token', { method: 'POST', body: JSON.stringify({ voice }) });
+      const data = await response.json().catch(() => ({}));
+      return response.ok && data?.token
+        ? { ok: true, token: data.token, model: data.model, voice: data.voice }
+        : { ok: false, error: data?.error || 'live_unavailable' };
+    } catch {
+      return { ok: false, error: 'offline' };
+    }
+  });
+  ipcMain.on('live:task', (event, task) => {
+    if (win && !win.isDestroyed()) win.webContents.send('live:task', String(task || '').slice(0, 4000));
+  });
+  ipcMain.on('live:stopAgent', () => {
+    if (win && !win.isDestroyed()) win.webContents.send('live:stopAgent');
+  });
+  ipcMain.on('live:agent', (event, update) => {
+    if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:agent', update);
+  });
+  ipcMain.on('live:showApp', () => {
+    if (win && !win.isDestroyed()) {
+      win.show();
+      win.focus();
+    }
+  });
+
   // Live voice: one short exchange with the live model (it may hand a task to the agent or stop it).
   ipcMain.handle('agent:live', async (event, payload) => {
     try {

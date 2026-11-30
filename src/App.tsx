@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
-import { LiveVoice } from './LiveVoice';
+import { PersonaPicker } from './live/PersonaPicker';
+import { personaById, saveVoice, savedVoice } from './live/personas';
 import { FileTree } from './FileTree';
 import { WelcomeShowcase } from './welcome/WelcomeShowcase';
 import {
@@ -186,6 +187,15 @@ declare global {
       models: () => Promise<Models | null>;
       stt?: (payload: { audioBase64: string; mimeType: string }) => Promise<{ ok: boolean; text?: string; error?: string }>;
       tts?: (payload: { text: string; voice?: string }) => Promise<{ ok: boolean; mimeType?: string; audioBase64?: string; error?: string; retryAfterSeconds?: number }>;
+      // Real-time live voice in the floating window (electron/main.cjs openLiveWindow).
+      liveOpen?: (voice: string) => Promise<unknown>;
+      liveClose?: () => Promise<unknown>;
+      liveToken?: (voice: string) => Promise<{ ok: boolean; token?: string; model?: string; voice?: string; error?: string }>;
+      liveTask?: (task: string) => void;
+      liveStopAgent?: () => void;
+      liveAgentUpdate?: (update: { running: boolean; task: string; recent: string[]; final: string }) => void;
+      liveShowApp?: () => void;
+      onLive?: (channel: 'live:task' | 'live:stopAgent' | 'live:agent' | 'live:closed', callback: (data: any) => void) => () => void;
       live?: (payload: {
         event: 'utterance' | 'agent_done' | 'agent_progress';
         utterance?: string;
@@ -1053,8 +1063,46 @@ export function App() {
   const [steps, setSteps] = useState<Step[]>([]);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
-  // Live voice conversation (LiveVoice.tsx)
+  // Live voice: a real-time call with Hajeen in a floating window (src/live). The persona is the voice he speaks with.
   const [liveOn, setLiveOn] = useState(false);
+  const [liveVoice, setLiveVoice] = useState(savedVoice);
+  const [personaPickerOpen, setPersonaPickerOpen] = useState(false);
+  const [isPaidPlan, setIsPaidPlan] = useState(false);
+  // ----- Live voice bridge: the floating window hands tasks here and hears the agent's progress back -----
+  const sendTextRef = useRef<(task: string) => void>(() => {});
+  const liveStatus = () => {
+    let start = steps.length;
+    while (start > 0 && steps[start - 1].kind !== 'user') start--;
+    const req = steps.slice(start);
+    const userStep = steps[start - 1];
+    const texts = req.filter((s) => s.kind === 'text').map((s) => ('text' in s ? String(s.text) : ''));
+    const recent = req.slice(-8).map((s) =>
+      s.kind === 'tool' ? `${LIVE_TOOL_VERBS[s.name] || s.name}${s.state === 'done' ? ' ✓' : s.state === 'failed' ? ' ✕' : ' …'}` : 'text' in s ? String(s.text).slice(0, 160) : ''
+    );
+    return { running: busy, task: userStep && 'text' in userStep ? String(userStep.text) : '', recent: recent.filter(Boolean), final: texts[texts.length - 1] || '' };
+  };
+  useEffect(() => {
+    if (!window.heq.liveOpen) return;
+    if (liveOn) void window.heq.liveOpen(liveVoice);
+    else void window.heq.liveClose?.();
+  }, [liveOn]);
+  useEffect(() => {
+    const offs = [
+      window.heq.onLive?.('live:task', (task: string) => sendTextRef.current(task)),
+      window.heq.onLive?.('live:stopAgent', () => void window.heq.abort()),
+      window.heq.onLive?.('live:closed', () => setLiveOn(false)),
+    ];
+    return () => offs.forEach((off) => off?.());
+  }, []);
+  useEffect(() => {
+    if (liveOn) window.heq.liveAgentUpdate?.(liveStatus());
+  }, [liveOn, busy, steps]);
+  useEffect(() => {
+    void window.heq
+      .credits?.()
+      .then((c: any) => setIsPaidPlan(Boolean(c?.usage?.plan && c.usage.plan !== 'free')))
+      .catch(() => {});
+  }, []);
   // Browser element picker ("حدّد جزءاً لتعديله")
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState('');
@@ -1840,6 +1888,9 @@ export function App() {
     setSession({ used: 0, limit: 0, credits: 0 });
   };
 
+  // The live window's tasks go through the latest sendText (the hooks that use it sit near the live state above).
+  sendTextRef.current = (task: string) => sendText(task);
+
   const mood = working ? 'generating' : busy ? 'thinking' : cheer ? 'success' : 'idle';
   const firstUserMsg = steps.find((s): s is Extract<Step, { text: string }> => s.kind === 'user')?.text?.trim() || '';
   const topContextLabel =
@@ -2594,6 +2645,15 @@ export function App() {
                     >
                       <Icon d={ICONS.waves} size={14} />
                     </button>
+                    <button
+                      type="button"
+                      className="composer-tool-btn persona-btn"
+                      onClick={() => setPersonaPickerOpen(true)}
+                      title={`شخصية هجين في المكالمة: ${personaById(liveVoice).nameAr}`}
+                      aria-label="اختر شخصية هجين وصوته"
+                    >
+                      {personaById(liveVoice).nameAr}
+                    </button>
 
                     <Menu
                       up
@@ -3036,33 +3096,15 @@ export function App() {
         </div>
       )}
 
-      {liveOn && (
-        <LiveVoice
-          busy={busy}
-          getStatus={() => {
-            // What Hajeen is doing in the current request, for the live voice to talk about.
-            let start = steps.length;
-            while (start > 0 && steps[start - 1].kind !== 'user') start--;
-            const req = steps.slice(start);
-            const userStep = steps[start - 1];
-            const texts = req.filter((s) => s.kind === 'text').map((s) => ('text' in s ? String(s.text) : ''));
-            const recent = req.slice(-8).map((s) =>
-              s.kind === 'tool'
-                ? `${LIVE_TOOL_VERBS[s.name] || s.name}${s.state === 'done' ? ' ✓' : s.state === 'failed' ? ' ✕' : ' …'}`
-                : 'text' in s
-                  ? String(s.text).slice(0, 160)
-                  : ''
-            );
-            return {
-              running: busy,
-              task: userStep && 'text' in userStep ? String(userStep.text) : '',
-              recent: recent.filter(Boolean),
-              final: texts[texts.length - 1] || '',
-            };
+      {personaPickerOpen && (
+        <PersonaPicker
+          current={liveVoice}
+          paid={isPaidPlan}
+          onPick={(id) => {
+            setLiveVoice(id);
+            saveVoice(id);
           }}
-          dispatch={(task) => sendText(task)}
-          stopAgent={() => void window.heq.abort()}
-          onClose={() => setLiveOn(false)}
+          onClose={() => setPersonaPickerOpen(false)}
         />
       )}
 

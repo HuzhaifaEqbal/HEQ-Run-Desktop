@@ -41,6 +41,20 @@ contextBridge.exposeInMainWorld('heq', {
   models: () => ipcRenderer.invoke('agent:models'),
   stt: (payload) => ipcRenderer.invoke('agent:stt', payload),
   live: (payload) => ipcRenderer.invoke('agent:live', payload),
+  // Real-time live voice in the floating window.
+  liveOpen: (voice) => ipcRenderer.invoke('live:open', voice),
+  liveClose: () => ipcRenderer.invoke('live:close'),
+  liveToken: (voice) => ipcRenderer.invoke('live:token', voice),
+  liveTask: (task) => ipcRenderer.send('live:task', task),
+  liveStopAgent: () => ipcRenderer.send('live:stopAgent'),
+  liveAgentUpdate: (update) => ipcRenderer.send('live:agent', update),
+  liveShowApp: () => ipcRenderer.send('live:showApp'),
+  onLive: (channel, callback) => {
+    if (!['live:task', 'live:stopAgent', 'live:agent', 'live:closed'].includes(channel)) return () => {};
+    const wrapped = (_event, data) => callback(data);
+    ipcRenderer.on(channel, wrapped);
+    return () => ipcRenderer.removeListener(channel, wrapped);
+  },
   tts: (payload) => ipcRenderer.invoke('agent:tts', payload),
   credits: () => ipcRenderer.invoke('credits:get'),
   syncHeqLink: () => ipcRenderer.invoke('heqlink:sync'),
