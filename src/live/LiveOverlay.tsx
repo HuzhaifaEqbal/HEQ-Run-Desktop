@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CoreOrb } from '../CoreOrb';
+import { PersonaArt } from './PersonaArt';
 import { personaById } from './personas';
 import './live.css';
 
@@ -56,6 +56,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
   mutedRef.current = muted;
   const wsRef = useRef<WebSocket | null>(null);
   const clear = useRef(0);
+  const levelRef = useRef(0); // how loud Hajeen is right now (0..1), so the persona moves with his voice
 
   useEffect(() => {
     document.documentElement.classList.add('live-overlay-page');
@@ -63,6 +64,8 @@ export function LiveOverlay({ voice }: { voice: string }) {
     let micStream: MediaStream | null = null;
     let micCtx: AudioContext | null = null;
     let playCtx: AudioContext | null = null;
+    let analyser: AnalyserNode | null = null;
+    let meterRaf = 0;
     let proc: ScriptProcessorNode | null = null;
     let nextAt = 0;
     let sources: AudioBufferSourceNode[] = [];
@@ -90,7 +93,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
       for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
       const src = playCtx.createBufferSource();
       src.buffer = buf;
-      src.connect(playCtx.destination);
+      src.connect(analyser || playCtx.destination);
       const at = Math.max(playCtx.currentTime + 0.02, nextAt);
       src.start(at);
       nextAt = at + buf.duration;
@@ -139,6 +142,18 @@ export function LiveOverlay({ voice }: { voice: string }) {
         return;
       }
       playCtx = new AudioContext({ sampleRate: 24000 });
+      analyser = playCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.connect(playCtx.destination);
+      const meterBuf = new Float32Array(analyser.fftSize);
+      const meter = () => {
+        analyser!.getFloatTimeDomainData(meterBuf);
+        let sum = 0;
+        for (let i = 0; i < meterBuf.length; i++) sum += meterBuf[i] * meterBuf[i];
+        levelRef.current = Math.min(1, Math.sqrt(sum / meterBuf.length) * 4);
+        meterRaf = requestAnimationFrame(meter);
+      };
+      meterRaf = requestAnimationFrame(meter);
       micCtx = new AudioContext({ sampleRate: 16000 });
       ws = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(tok.token)}`);
       wsRef.current = ws;
@@ -220,6 +235,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
 
     return () => {
       alive = false;
+      cancelAnimationFrame(meterRaf);
       offAgent?.();
       stopPlayback();
       try {
@@ -234,12 +250,12 @@ export function LiveOverlay({ voice }: { voice: string }) {
     };
   }, [voice]);
 
-  const orbMode = phase === 'speaking' ? 'generating' : phase === 'listening' ? 'listening' : phase === 'connecting' ? 'thinking' : 'idle';
+  const artState = phase === 'speaking' ? 'speaking' : phase === 'listening' ? 'listening' : phase === 'connecting' ? 'thinking' : 'idle';
 
   return (
     <div className="lv-root" dir="rtl">
       <div className="lv-drag" title="اسحب هجين لأي مكان">
-        <CoreOrb mode={orbMode} size={150} />
+        <PersonaArt id={voice} size={160} state={artState} level={levelRef} />
       </div>
       <div className="lv-words" aria-live="polite">
         {said ? <p className="lv-said">{said}</p> : heard ? <p className="lv-heard">{heard}</p> : note ? <p className="lv-note">{note}</p> : phase === 'connecting' ? <p className="lv-note">…</p> : null}

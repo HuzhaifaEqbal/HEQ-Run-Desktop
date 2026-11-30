@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CoreOrb } from '../CoreOrb';
+import { PersonaArt } from './PersonaArt';
 import { PERSONAS } from './personas';
 import './live.css';
 
@@ -9,6 +9,9 @@ import './live.css';
 export function PersonaPicker({ current, paid, onPick, onClose }: { current: string; paid: boolean; onPick: (id: string) => void; onClose: () => void }) {
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
+  // How loud the sample is right now (0..1), so the persona's mouth and glow move with its own voice.
+  const sampleLevel = useRef(0);
+  const meter = useRef<{ ctx: AudioContext; analyser: AnalyserNode; raf: number } | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -16,14 +19,47 @@ export function PersonaPicker({ current, paid, onPick, onClose }: { current: str
     return () => {
       window.removeEventListener('keydown', onKey);
       audio.current?.pause();
+      if (meter.current) {
+        cancelAnimationFrame(meter.current.raf);
+        void meter.current.ctx.close().catch(() => {});
+      }
     };
   }, []);
 
+  const measure = (a: HTMLAudioElement) => {
+    try {
+      if (!meter.current) {
+        const ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.connect(ctx.destination);
+        meter.current = { ctx, analyser, raf: 0 };
+      }
+      const m = meter.current;
+      void m.ctx.resume();
+      m.ctx.createMediaElementSource(a).connect(m.analyser);
+      const buf = new Float32Array(m.analyser.fftSize);
+      cancelAnimationFrame(m.raf);
+      const tick = () => {
+        m.analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        sampleLevel.current = Math.min(1, Math.sqrt(sum / buf.length) * 4);
+        m.raf = requestAnimationFrame(tick);
+      };
+      m.raf = requestAnimationFrame(tick);
+    } catch {
+      // No meter: the persona still speaks, just without following the volume.
+    }
+  };
+
   const sample = (id: string) => {
     audio.current?.pause();
+    sampleLevel.current = 0;
     if (playing === id) return setPlaying(null);
     const a = new Audio(`./voices/${id}.m4a`);
     audio.current = a;
+    measure(a);
     a.onended = () => setPlaying(null);
     a.onerror = () => setPlaying(null);
     setPlaying(id);
@@ -49,8 +85,8 @@ export function PersonaPicker({ current, paid, onPick, onClose }: { current: str
             return (
               <div key={p.id} className={`pp-tile ${on ? 'on' : ''} ${locked ? 'locked' : ''}`}>
                 <button type="button" className="pp-main" disabled={locked} onClick={() => onPick(p.id)} aria-pressed={on} title={locked ? 'للخطط المدفوعة' : p.traitAr}>
-                  {/* The persona drawing arrives with the personas engine; until then every persona shows Hajeen's orb. */}
-                  <span className="pp-art"><CoreOrb mode={playing === p.id ? 'generating' : 'idle'} size={56} /></span>
+                  {/* Only the chosen persona and the one being heard move; the rest stay still to keep the grid light. */}
+                  <span className="pp-art"><PersonaArt id={p.id} size={72} state={playing === p.id ? 'speaking' : 'idle'} level={playing === p.id ? sampleLevel : undefined} still={!on && playing !== p.id} /></span>
                   <span className="pp-name">{p.nameAr}</span>
                   <span className="pp-trait">{p.traitAr}</span>
                 </button>
