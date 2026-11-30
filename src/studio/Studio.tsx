@@ -276,7 +276,27 @@ export const Studio: React.FC<StudioProps> = (props) => {
   const [layerId, setLayerId] = useState<string | null>(null);
   const layer = layers.find((l) => l.id === layerId) ?? null;
   const newId = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-  const addLayer = (kind: LightMotionLayer['kind'], value: string) => {
+  // A picture from this computer becomes an image layer. It travels inside the video file's data, so it is kept small.
+  const imageInput = useRef<HTMLInputElement>(null);
+  const [imageMsg, setImageMsg] = useState('');
+  const addImageFile = (file: File | undefined) => {
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) return setImageMsg('اختر صورة PNG أو JPG أو WEBP أو GIF.');
+    if (file.size > 4 * 1024 * 1024) return setImageMsg('الصورة أكبر من 4 ميغا. صغّرها ثم أضفها.');
+    setImageMsg('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => addLayer('image', url, img.naturalWidth / Math.max(1, img.naturalHeight));
+      img.onerror = () => setImageMsg('تعذّر قراءة الصورة.');
+      img.src = url;
+    };
+    reader.readAsDataURL(file);
+  };
+  const layerName = (l: LightMotionLayer) => (l.kind === 'text' ? l.value : l.kind === 'image' ? 'صورة' : nameOf(l.value));
+
+  const addLayer = (kind: LightMotionLayer['kind'], value: string, aspect?: number) => {
     const start = Number(Math.min(t, Math.max(0, duration - 0.5)).toFixed(2));
     const l: LightMotionLayer = {
       id: newId(),
@@ -292,6 +312,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
       enter: 'pop',
       ...(kind === 'text' ? {text: {font: template?.text.font ?? 'Cairo', size: 84, color: '#FFFFFF', background: null, bold: true}} : {}),
       ...(kind === 'character' ? {pose: 'stand'} : {}),
+      ...(kind === 'image' ? {aspect, y: 960} : {}),
     };
     setLayers([...layers, l]);
     setLayerId(l.id);
@@ -658,7 +679,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
   const layerInspector = layer && layerNow && (
     <aside className="st-panel st-inspector">
       <div className="st-panel-head">
-        <strong>{layer.kind === 'text' ? 'طبقة نص' : layer.kind === 'drawing' ? `رسمة: ${nameOf(layer.value)}` : `شخصية: ${nameOf(layer.value)}`}</strong>
+        <strong>{layer.kind === 'text' ? 'طبقة نص' : layer.kind === 'image' ? 'صورة من جهازك' : layer.kind === 'drawing' ? `رسمة: ${nameOf(layer.value)}` : `شخصية: ${nameOf(layer.value)}`}</strong>
         <button type="button" className="st-icon" onClick={() => setLayerId(null)} aria-label="إغلاق"><Svg d={I.x} size={15} /></button>
       </div>
       <div className="st-panel-body">
@@ -877,6 +898,9 @@ export const Studio: React.FC<StudioProps> = (props) => {
         <span className="st-time" dir="ltr">{fmt(t)} / {fmt(duration)}</span>
         <span className="st-gap" />
         <button type="button" className="st-tool" onClick={() => addLayer('text', 'نص جديد')} title="أضف نصًا حرًا فوق الفيديو عند المؤشر"><Svg d="M12 5v14M5 12h14" size={16} /> نص</button>
+        <button type="button" className="st-tool" onClick={() => imageInput.current?.click()} title="أضف صورة من جهازك (شعار، منتج، ملصق)"><Svg d="M12 5v14M5 12h14" size={16} /> صورة</button>
+        <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { addImageFile(e.target.files?.[0]); e.target.value = ''; }} />
+        {imageMsg && <span className="st-hint st-bad">{imageMsg}</span>}
         <button type="button" className="st-tool" onClick={() => setTab('drawings')} title="أضف رسمة من المكتبة"><Svg d="M12 5v14M5 12h14" size={16} /> رسمة</button>
         <button type="button" className="st-tool" onClick={() => { setCastScope('video'); setTab('characters'); }} title="أضف شخصية من المكتبة"><Svg d="M12 5v14M5 12h14" size={16} /> شخصية</button>
         <button type="button" className="st-tool" onClick={splitAtPlayhead} title="قسّم المشهد عند المؤشر (S)"><Svg d={I.split} size={16} /> قسّم</button>
@@ -919,10 +943,10 @@ export const Studio: React.FC<StudioProps> = (props) => {
                 className={`st-layer ${l.id === layerId ? 'on' : ''} st-layer-${l.kind}`}
                 style={{left: l.start * pps, width: Math.max(6, (l.end - l.start) * pps), top: 4 + lanes.lane[l.id] * 26}}
                 onPointerDown={onLayerDown(l, 'move')}
-                title={l.kind === 'text' ? l.value : nameOf(l.value)}
+                title={layerName(l)}
               >
                 <span className="st-layer-edge" onPointerDown={onLayerDown(l, 'start')} />
-                <span className="st-layer-name" dir="rtl">{l.kind === 'text' ? l.value : nameOf(l.value)}</span>
+                <span className="st-layer-name" dir="rtl">{layerName(l)}</span>
                 {(l.keyframes ?? []).map((k, i) => (
                   <span key={i} className="st-key" style={{left: k.t * pps - 4}} />
                 ))}

@@ -243,3 +243,4 @@
 .st-layer.on .st-layer-edge { background: rgba(0, 0, 0, 0.18); }
 .st-layer-name { flex: 1; min-width: 0; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .st-key { position: absolute; top: 7px; width: 8px; height: 8px; transform: rotate(45deg); background: #fff; border: 1px solid #000; pointer-events: none; }
+.st-layer-image { background: rgba(244, 114, 182, 0.22); border-color: rgba(244, 114, 182, 0.6); }

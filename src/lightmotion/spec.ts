@@ -55,8 +55,9 @@ export type LightMotionScene = {
 export type LightMotionKeyframe = {t: number; x: number; y: number; scale: number; rotation: number; opacity: number};
 export type LightMotionLayer = {
   id: string;
-  kind: 'text' | 'drawing' | 'character';
+  kind: 'text' | 'drawing' | 'character' | 'image';
   value: string;
+  aspect?: number;
   start: number;
   end: number;
   x: number;
