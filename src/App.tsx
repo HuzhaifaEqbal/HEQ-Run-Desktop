@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
 import { PersonaPicker } from './live/PersonaPicker';
 import { PersonaArt } from './live/PersonaArt';
@@ -667,6 +667,47 @@ function requestText(steps: Step[], index: number) {
     .join('\n\n');
 }
 
+// This project's chats, newest first, grouped by day; one click opens one.
+function ChatList({ chats, query, openId, onOpen }: { chats: { id: string; title: string; updated: number; count: number }[]; query: string; openId: string; onOpen: (id: string) => void }) {
+  const q = query.trim().toLowerCase();
+  const shown = q ? chats.filter((c) => (c.title || '').toLowerCase().includes(q)) : chats;
+  if (!shown.length) return <div className="chat-list-empty">{q ? 'ما في محادثة بهالاسم' : 'لسا ما في محادثات بهالمشروع'}</div>;
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = startOfDay(new Date());
+  const day = 86400000;
+  const group = (t: number) => (t >= today ? 'اليوم' : t >= today - day ? 'أمس' : t >= today - 7 * day ? 'هالأسبوع' : 'أقدم');
+  const when = (t: number) =>
+    t >= today ? new Date(t).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' }) : new Date(t).toLocaleDateString('ar', { day: 'numeric', month: 'short' });
+  let last = '';
+  return (
+    <div className="chat-list">
+      {shown.map((c) => {
+        const g = group(c.updated);
+        const head = g !== last ? g : '';
+        last = g;
+        return (
+          <Fragment key={c.id}>
+            {head && <div className="chat-list-group">{head}</div>}
+            <button type="button" className={`chat-list-item ${c.id === openId ? 'on' : ''}`} onClick={() => onOpen(c.id)} title={c.title}>
+              <span className="chat-list-title" dir="auto">{c.title || 'محادثة'}</span>
+              <span className="chat-list-time">{when(c.updated)}</span>
+            </button>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+// The side panel's views, in the order of its icon column.
+const INSPECTOR_TABS = [
+  ['preview', 'المعاينة', 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM10 9l5 3-5 3z'],
+  ['code', 'الكود', 'M16 18l6-6-6-6M8 6l-6 6 6 6'],
+  ['tasks', 'المهام', 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'],
+  ['terminal', 'الطرفية', 'M4 17l6-6-6-6M12 19h8'],
+  ['browser', 'المتصفح', 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'],
+] as const;
+
 // What Hajeen does on the computer and in the mail, told like a person would tell it: a small moving drawing and
 // one Arabic sentence. No tool names, coordinates or raw data.
 const ACTION_TOOLS = new Set(['open_on_computer', 'screen_look', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_drag', 'email_search', 'email_read', 'email_draft']);
@@ -1229,6 +1270,13 @@ export function App() {
   const [lmSession, setLmSession] = useState<{ media: PickedMediaInfo; action: DesktopDropAction } | null>(null);
   const [showFiles, setShowFiles] = useState(() => remembered('panel.files', true));
   const [showInspector, setShowInspector] = useState(() => remembered('panel.preview', true));
+  // The project panel has two tabs: this project's chats (opened in one click) and its files.
+  const [sideTab, setSideTab] = useState<'chats' | 'files'>(() => rememberedStr('panel.sideTab', 'chats', ['chats', 'files'] as const));
+  const [chatList, setChatList] = useState<{ id: string; title: string; updated: number; count: number }[]>([]);
+  const [openChatId, setOpenChatId] = useState('');
+  useEffect(() => {
+    rememberStr('panel.sideTab', sideTab);
+  }, [sideTab]);
   const [filesWidth, setFilesWidth] = useState(() => {
     try { return Math.min(360, Math.max(175, Number(localStorage.getItem('panel.files.w')) || 230)); } catch { return 230; }
   });
@@ -1260,6 +1308,12 @@ export function App() {
   const [activeFile, setActiveFile] = useState<{ path: string; content: string; error?: string } | null>(null);
   const [steps, setSteps] = useState<Step[]>([]);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    // The project panel's chats: refreshed when its tab opens, the project changes, and each time Hajeen finishes.
+    if (!showFiles || sideTab !== 'chats' || busy) return;
+    const t = setTimeout(() => void window.heq.chats?.().then((l) => setChatList(Array.isArray(l) ? l : [])).catch(() => {}), 400);
+    return () => clearTimeout(t);
+  }, [showFiles, sideTab, project?.dir, busy]);
   const [input, setInput] = useState('');
   // Live voice: a real-time call with Hajeen in a floating window (src/live). The persona is the voice he speaks with.
   const [liveOn, setLiveOn] = useState(false);
@@ -2058,6 +2112,17 @@ export function App() {
   const availableModels = models?.models?.length ? models.models : DEFAULT_MODELS;
   const currentModelObj = availableModels.find((item) => item.id === model) || availableModels[0];
 
+  // Opens a saved chat of this project (from the project panel or the history page).
+  const openSavedChat = async (id: string) => {
+    const chat = await window.heq.openChat(id);
+    if (!chat) return;
+    setSteps(chat.steps.map((step: Step) => (step.kind === 'tool' && step.state === 'running' ? { ...step, state: 'failed', error: 'توقفت الخطوة عند إغلاق التطبيق.' } : step)));
+    setContext({ used: 0, limit: 0 });
+    setSession({ used: 0, limit: 0, credits: 0 });
+    setOpenChatId(id);
+    setPage('chat');
+  };
+
   if (!status) return <div className="center muted">جارٍ التحميل…</div>;
   if (!status.signedIn) return <SignIn initialCode={pendingAuthCode} authNotice={authNotice} />;
 
@@ -2098,6 +2163,7 @@ export function App() {
 
   const newChat = () => {
     window.heq.reset();
+    setOpenChatId('');
     setSteps([]);
     setPendingCommand(null);
     setPendingPublish(null);
@@ -2308,14 +2374,7 @@ export function App() {
         <History
           projectName={project?.name || ''}
           projectDir={project?.dir || ''}
-          onOpenChat={async (id) => {
-            const chat = await window.heq.openChat(id);
-            if (!chat) return;
-            setSteps(chat.steps.map((step: Step) => (step.kind === 'tool' && step.state === 'running' ? { ...step, state: 'failed', error: 'توقفت الخطوة عند إغلاق التطبيق.' } : step)));
-            setContext({ used: 0, limit: 0 });
-            setSession({ used: 0, limit: 0, credits: 0 });
-            setPage('chat');
-          }}
+          onOpenChat={openSavedChat}
           onOpenProject={async (dir) => {
             const next = await window.heq.openProject(dir);
             setProject(next);
@@ -2384,13 +2443,43 @@ export function App() {
                   <span className="project-card-switch">تغيير</span>
                 </button>
 
-                <div className="file-search-wrap">
-                  <Icon d={ICONS.search} size={13} />
-                  <input className="file-search" value={fileQuery} onChange={(e) => setFileQuery(e.target.value)} placeholder="ابحث عن ملف…" />
-                  {project?.files.length ? <span className="file-total">{fileQuery ? filteredFiles.length : project.files.length}</span> : null}
+                <div className="side-tabs" role="tablist" aria-label="المحادثات والملفات">
+                  <button type="button" role="tab" aria-selected={sideTab === 'chats'} className={sideTab === 'chats' ? 'on' : ''} onClick={() => setSideTab('chats')} title="المحادثات">
+                    <Icon d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" size={15} />
+                    {sideTab === 'chats' && <span>المحادثات</span>}
+                  </button>
+                  <button type="button" role="tab" aria-selected={sideTab === 'files'} className={sideTab === 'files' ? 'on' : ''} onClick={() => setSideTab('files')} title="الملفات">
+                    <Icon d={ICONS.file} size={15} />
+                    {sideTab === 'files' && <span>الملفات</span>}
+                  </button>
+                  <button
+                    type="button"
+                    className="side-tab-new"
+                    disabled={busy}
+                    onClick={() => (newChat(), setPage('chat'))}
+                    title="محادثة جديدة"
+                    aria-label="محادثة جديدة"
+                  >
+                    <Icon d={ICONS.plus} size={15} />
+                  </button>
                 </div>
 
-                <FileTree files={project?.files || []} query={fileQuery} selected={activeFile?.path} onOpen={openFileInInspector} />
+                <div className="file-search-wrap">
+                  <Icon d={ICONS.search} size={13} />
+                  <input
+                    className="file-search"
+                    value={fileQuery}
+                    onChange={(e) => setFileQuery(e.target.value)}
+                    placeholder={sideTab === 'chats' ? 'ابحث بالمحادثات…' : 'ابحث عن ملف…'}
+                  />
+                  {sideTab === 'files' && project?.files.length ? <span className="file-total">{fileQuery ? filteredFiles.length : project.files.length}</span> : null}
+                </div>
+
+                {sideTab === 'files' ? (
+                  <FileTree files={project?.files || []} query={fileQuery} selected={activeFile?.path} onOpen={openFileInInspector} />
+                ) : (
+                  <ChatList chats={chatList} query={fileQuery} openId={openChatId} onOpen={(id) => void openSavedChat(id)} />
+                )}
               </aside>
               <div
                 className="resize-handle"
@@ -2995,41 +3084,36 @@ export function App() {
                 onMouseDown={(e) => startResize('inspector', e.clientX)}
                 title="اسحب لتغيير عرض اللوحة"
               />
-              <section className="inspector glass" style={{ width: inspectorWidth }}>
-              <div className="inspector-head">
-                <div className="inspector-tabs" role="tablist">
-                  {(
-                    [
-                      ['preview', 'المعاينة', ICONS.play, site || video ? 1 : 0],
-                      ['browser', 'المتصفح', ICONS.globe, browserState.open ? 1 : 0],
-                      ['terminal', 'الطرفية', ICONS.terminal, terminalTools.length + manualTerms.length],
-                      ['tasks', 'المهام', ICONS.tasks, allTools.length],
-                      ['code', 'الكود', ICONS.code, activeFile ? 1 : 0],
-                    ] as const
-                  ).map(([id, label, icon, count]) => (
+              <section className="inspector glass insp-a" style={{ width: inspectorWidth }}>
+              {/* A column of icons inside the panel (names on hover), and the open view beside it. */}
+              <nav className="insp-rail" role="tablist" aria-label="أدوات اللوحة">
+                {INSPECTOR_TABS.map(([id, label, icon]) => {
+                  const count = id === 'tasks' ? allTools.length : id === 'terminal' ? terminalTools.length + manualTerms.length : 0;
+                  return (
                     <button
                       key={id}
                       type="button"
                       role="tab"
                       aria-selected={inspectorTab === id}
-                      className={`inspector-tab ${inspectorTab === id ? 'active' : ''}`}
+                      aria-label={label}
+                      className={`insp-rail-btn ${inspectorTab === id ? 'on' : ''}`}
                       onClick={() => setInspectorTab(id)}
                       title={label}
                     >
-                      <span className="tab-icon">
-                        <Icon d={icon} size={15} />
-                        {count > 0 && (id === 'tasks' || id === 'terminal') && <span className="tab-count">{count > 99 ? '99+' : count}</span>}
-                        {id === 'browser' && browserState.open && <span className="browser-live-dot" />}
-                      </span>
-                      <span className="tab-lbl">{label}</span>
+                      <Icon d={icon} size={17} />
+                      {count > 0 && <span className="insp-count">{count > 99 ? '99+' : count}</span>}
+                      {id === 'browser' && browserState.open && <span className="insp-live" />}
                     </button>
-                  ))}
-                </div>
-                <button className="icon-button small" onClick={() => setShowInspector(false)} title="إغلاق اللوحة">
-                  <Icon d={ICONS.close} size={13} />
+                  );
+                })}
+                <span className="insp-rail-gap" />
+                <button type="button" className="insp-rail-btn" onClick={() => setShowInspector(false)} title="إغلاق اللوحة" aria-label="إغلاق اللوحة">
+                  <Icon d={ICONS.close} size={15} />
                 </button>
-              </div>
+              </nav>
 
+              <div className="insp-main">
+              <div className="insp-title">{INSPECTOR_TABS.find(([id]) => id === inspectorTab)?.[1]}</div>
               <div className="inspector-body">
                 {inspectorTab === 'browser' && (
                   <div className="browser-pane">
@@ -3337,6 +3421,7 @@ export function App() {
                     )}
                   </div>
                 )}
+              </div>
               </div>
             </section>
             </>

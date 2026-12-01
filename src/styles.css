@@ -903,6 +903,37 @@ textarea.mail-body:focus, .mail-row input:focus { border-color: var(--line-brigh
 /* Settings & History Pages */
 .settings-page, .account-page { gap: 16px; }
 
+/* Project panel: two tabs (chats, files) and a new-chat button; the chosen tab shows its name. */
+.side-tabs { display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); }
+.side-tabs > button[role='tab'] { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 999px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.side-tabs > button[role='tab']:hover { color: var(--fg-strong); }
+.side-tabs > button[role='tab'].on { flex: 2; background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
+.side-tab-new { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 999px; border: 1px solid var(--line-bright); background: none; color: var(--fg); cursor: pointer; }
+.side-tab-new:hover:not(:disabled) { background: var(--glass-hover); }
+.side-tab-new:disabled { opacity: 0.45; }
+.chat-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding-inline-end: 2px; }
+.chat-list-group { padding: 10px 8px 4px; font-size: 11px; color: var(--subtle); }
+.chat-list-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; border-radius: 10px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13px; text-align: start; cursor: pointer; transition: background 0.14s; }
+.chat-list-item:hover { background: var(--glass-hover); }
+.chat-list-item.on { background: var(--accent-soft); color: var(--fg-strong); box-shadow: inset 0 0 0 1px var(--line-bright); }
+.chat-list-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-list-time { flex: none; font-size: 11px; color: var(--subtle); }
+.chat-list-empty { padding: 18px 8px; font-size: 12.5px; color: var(--muted); text-align: center; }
+
+/* Side panel: a column of icons inside the panel, the open view beside it under one title line. */
+.inspector.insp-a { flex-direction: row; align-items: stretch; gap: 0; padding: 0; overflow: hidden; }
+.insp-rail { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 7px; border-inline-end: 1px solid var(--line); background: rgba(255, 255, 255, 0.015); }
+.insp-rail-btn { position: relative; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 12px; border: 0; background: none; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s; }
+.insp-rail-btn:hover { background: var(--glass-hover); color: var(--fg-strong); }
+.insp-rail-btn.on { background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
+.insp-rail-gap { flex: 1; }
+.insp-count { position: absolute; top: 2px; inset-inline-start: 1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--fg-strong); color: var(--bg); font: 700 9px/15px 'JetBrains Mono', monospace; text-align: center; }
+.insp-rail-btn.on .insp-count { background: var(--bg); color: var(--fg-strong); }
+.insp-live { position: absolute; top: 6px; inset-inline-start: 6px; width: 7px; height: 7px; border-radius: 999px; background: #22c55e; box-shadow: 0 0 0 2px var(--bg); }
+.insp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.insp-title { font-size: 13.5px; font-weight: 700; color: var(--fg-strong); }
+.insp-main .inspector-body { flex: 1; min-height: 0; }
+
 /* Account menu: rows of icon buttons (names on hover) instead of text rows. */
 .menu-icon-row { display: flex; gap: 6px; padding: 2px 2px; }
 .menu-icon-btn { flex: 1; display: grid; place-items: center; height: 42px; padding: 0; border-radius: 12px; border: 1px solid var(--line); background: var(--glass); color: var(--fg); cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
