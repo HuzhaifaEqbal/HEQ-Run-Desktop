@@ -236,8 +236,10 @@ declare global {
       openProject: (dir: string) => Promise<Project>;
       recentProjects: () => Promise<{ dir: string; name: string; opened: number }[]>;
       chats: () => Promise<{ id: string; title: string; updated: number; count: number }[]>;
-      saveChat: (steps: unknown[]) => Promise<void>;
+      saveChat: (steps: unknown[], asRun?: boolean) => Promise<void>;
       openChat: (id: string) => Promise<{ id: string; steps: any[] } | null>;
+      resumeRun?: () => Promise<{ id: string } | null>;
+      detachChat?: () => Promise<{ id: string }>;
       deleteChat: (id: string) => Promise<{ id: string; title: string; updated: number; count: number }[]>;
       reveal: (relative: string) => Promise<void>;
       readFile: (relative: string) => Promise<{ ok: boolean; path?: string; content?: string; error?: string }>;
@@ -1275,6 +1277,9 @@ export function App() {
   const [sideTab, setSideTab] = useState<'chats' | 'files'>(() => rememberedStr('panel.sideTab', 'chats', ['chats', 'files'] as const));
   const [chatList, setChatList] = useState<{ id: string; title: string; updated: number; count: number }[]>([]);
   const [openChatId, setOpenChatId] = useState('');
+  // A run whose chat the user left for another one: its steps keep updating here, out of sight, until they go back.
+  const awayRef = useRef<{ steps: Step[]; chatId: string; done: boolean } | null>(null);
+  const [awayTick, setAwayTick] = useState(0);
   // A video chosen or dropped on the welcome screen, on its way to Light Motion.
   const [welcomeMedia, setWelcomeMedia] = useState<PickedMediaInfo | null>(null);
   const [welcomeDragging, setWelcomeDragging] = useState(false);
@@ -1328,10 +1333,12 @@ export function App() {
   // ----- Live voice bridge: the floating window hands tasks here and hears the agent's progress back -----
   const sendTextRef = useRef<(task: string) => void>(() => {});
   const liveStatus = () => {
-    let start = steps.length;
-    while (start > 0 && steps[start - 1].kind !== 'user') start--;
-    const req = steps.slice(start);
-    const userStep = steps[start - 1];
+    // the running task's own chat, even while the user looks at another one
+    const run = awayRef.current?.steps ?? steps;
+    let start = run.length;
+    while (start > 0 && run[start - 1].kind !== 'user') start--;
+    const req = run.slice(start);
+    const userStep = run[start - 1];
     const texts = req.filter((s) => s.kind === 'text').map((s) => ('text' in s ? String(s.text) : ''));
     const recent = req.slice(-8).map((s) =>
       s.kind === 'tool' ? `${LIVE_TOOL_VERBS[s.name] || s.name}${s.state === 'done' ? ' ✓' : s.state === 'failed' ? ' ✕' : ' …'}` : 'text' in s ? String(s.text).slice(0, 160) : ''
@@ -1372,7 +1379,7 @@ export function App() {
   // The agent's progress goes to the main process always: the live call and the phone remote both read it there.
   useEffect(() => {
     window.heq.liveAgentUpdate?.(liveStatus());
-  }, [liveOn, busy, steps]);
+  }, [liveOn, busy, steps, awayTick]);
   useEffect(() => {
     void window.heq
       .credits?.()
@@ -1497,19 +1504,28 @@ export function App() {
       }
     });
     window.heq.onAgent((event) => {
+      // While the user looks at another chat, the run keeps writing into its own chat (kept aside), not the open one.
+      const setRunSteps = (change: (list: Step[]) => Step[]) => {
+        const away = awayRef.current;
+        if (!away) return setSteps(change);
+        away.steps = change(away.steps);
+        setAwayTick((n) => n + 1);
+      };
       const patch = (id: string, change: (step: ToolStepData) => Partial<ToolStepData>) =>
-        setSteps((list) => list.map((step) => (step.kind === 'tool' && step.id === id ? { ...step, ...change(step) } : step)));
+        setRunSteps((list) => list.map((step) => (step.kind === 'tool' && step.id === id ? { ...step, ...change(step) } : step)));
 
       if (event.type === 'text' || event.type === 'notice') {
-        setSteps((list) => [...list, { kind: event.type, text: event.text, routed: event.routed || null }]);
+        setRunSteps((list) => [...list, { kind: event.type, text: event.text, routed: event.routed || null }]);
       }
       if (event.type === 'tool') {
         setWorking(true);
-        setSteps((list) => [
+        setRunSteps((list) => [
           ...list,
           { kind: 'tool', id: event.id, name: event.name, args: event.args || {}, state: 'running', stages: [], startedAt: Date.now() },
         ]);
-        if (event.name === 'run_command') {
+        if (awayRef.current) {
+          // the other chat stays as it is
+        } else if (event.name === 'run_command') {
           setInspectorTab('terminal');
           setShowInspector(true);
         } else if (String(event.name || '').startsWith('browser_')) {
@@ -1541,14 +1557,14 @@ export function App() {
             : step.error,
           detail: JSON.stringify(event.result, null, 2).slice(0, 2200),
         }));
-        if (event.result?.video) {
+        if (event.result?.video && !awayRef.current) {
           const v = String(event.result.video);
           setVideo(v.startsWith('data:') ? v : `${v}?t=${Date.now()}`);
           setSite('');
           setInspectorTab('preview');
           setShowInspector(true);
         }
-        if (event.result?.site) {
+        if (event.result?.site && !awayRef.current) {
           setSite(`${event.result.site}?t=${Date.now()}`);
           setInspectorTab('preview');
           setShowInspector(true);
@@ -1599,13 +1615,22 @@ export function App() {
         setBusy(false);
         setWorking(false);
         setPendingCommand(null);
-        setTimeout(() => window.heq.saveChat(stepsRef.current), 60);
-        if (event.type === 'done') {
-          setCheer(true);
-          setTimeout(() => setCheer(false), 2000);
+        if (event.type === 'error') setRunSteps((list) => [...list, { kind: 'stop', text: event.error }]);
+        const away = awayRef.current;
+        if (away) {
+          // finished out of sight: saved into its own chat, and the note on screen says it is done
+          away.done = true;
+          if (event.chat) away.chatId = String(event.chat);
+          setAwayTick((n) => n + 1);
+          setTimeout(() => window.heq.saveChat(away.steps, true), 60);
+        } else {
+          setTimeout(() => window.heq.saveChat(stepsRef.current), 60);
+          if (event.type === 'done') {
+            setCheer(true);
+            setTimeout(() => setCheer(false), 2000);
+          }
         }
         if (event.project) setProject(event.project);
-        if (event.type === 'error') setSteps((list) => [...list, { kind: 'stop', text: event.error }]);
       }
     });
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -2119,7 +2144,28 @@ export function App() {
   const currentModelObj = availableModels.find((item) => item.id === model) || availableModels[0];
 
   // Opens a saved chat of this project (from the project panel or the history page).
+  // Leaving the chat of a running task: its steps go aside and keep updating there.
+  const leaveRun = () => {
+    if (busy && !awayRef.current) {
+      awayRef.current = { steps: stepsRef.current, chatId: openChatId, done: false };
+      setAwayTick((n) => n + 1);
+    }
+  };
+  // Back to the task's chat, running or finished.
+  const backToRun = async () => {
+    const away = awayRef.current;
+    if (!away) return;
+    awayRef.current = null;
+    setAwayTick((n) => n + 1);
+    if (away.done && away.chatId) await window.heq.openChat(away.chatId);
+    else await window.heq.resumeRun?.();
+    setSteps(away.steps);
+    setOpenChatId(away.chatId);
+    setPage('chat');
+  };
   const openSavedChat = async (id: string) => {
+    if (awayRef.current && id && id === awayRef.current.chatId) return backToRun();
+    leaveRun();
     const chat = await window.heq.openChat(id);
     if (!chat) return;
     setSteps(chat.steps.map((step: Step) => (step.kind === 'tool' && step.state === 'running' ? { ...step, state: 'failed', error: 'توقفت الخطوة عند إغلاق التطبيق.' } : step)));
@@ -2168,7 +2214,11 @@ export function App() {
   };
 
   const newChat = () => {
-    window.heq.reset();
+    // While a task runs, a new chat must not stop it: it gets fresh memory, and the task carries on in its own chat.
+    if (busy) {
+      leaveRun();
+      void window.heq.detachChat?.();
+    } else window.heq.reset();
     setOpenChatId('');
     setSteps([]);
     setPendingCommand(null);
@@ -2809,7 +2859,7 @@ export function App() {
                 );
               })()}
 
-              {busy && (() => {
+              {busy && !awayRef.current && (() => {
                 const runningTool = [...allTools].reverse().find((t) => t.state === 'running');
                 const liveVerb = runningTool
                   ? runningTool.stages[runningTool.stages.length - 1] || LIVE_TOOL_VERBS[runningTool.name] || 'يعمل هجين الآن…'
@@ -2833,6 +2883,14 @@ export function App() {
             </div>
 
             <footer className="composer-wrap">
+              {awayRef.current && (
+                // the task the user left keeps going in its own chat; one click goes back to it
+                <button type="button" className="away-run" onClick={() => void backToRun()} data-tick={awayTick}>
+                  {awayRef.current.done ? <Icon d={ICONS.check} size={14} /> : <span className="spinner-ring" />}
+                  <span>{awayRef.current.done ? 'خلص الشغل بالمحادثة التانية' : 'هجين لسا شغّال بالمحادثة التانية'}</span>
+                  <b>ارجع لها</b>
+                </button>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"

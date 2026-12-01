@@ -28,6 +28,7 @@ let project = process.env.HEQ_PROJECT || path.join(app.getPath('documents'), 'HE
 let history = [];
 // Each conversation has its own id, so the server can hold it to the plan's token limit.
 let session = randomUUID();
+let lastRun = null; // { session, history } of the agent run in progress (or the last one)
 const pendingPublishConfirmations = new Map();
 const pendingCommandConfirmations = new Map();
 const pendingEmails = new Map();
@@ -377,7 +378,23 @@ app.whenReady().then(() => {
   ipcMain.handle('project:get', projectState);
   // History: the conversations of the open project, and the projects opened before.
   ipcMain.handle('chats:list', () => listChats(project));
-  ipcMain.handle('chats:save', (event, steps) => saveChat(project, session, { history, steps }));
+  // `asRun`: save the chat the last run belongs to (the user may be looking at another chat by now).
+  ipcMain.handle('chats:save', (event, steps, asRun) =>
+    asRun && lastRun ? saveChat(project, lastRun.session, { history: lastRun.history, steps }) : saveChat(project, session, { history, steps })
+  );
+  // Back to the chat of the running (or last) run.
+  ipcMain.handle('chats:resume', () => {
+    if (!lastRun) return null;
+    history = lastRun.history;
+    session = lastRun.session;
+    return { id: session };
+  });
+  // A fresh chat while a run goes on: new memory for the new chat, without stopping the run.
+  ipcMain.handle('chats:detach', () => {
+    history = [];
+    session = randomUUID();
+    return { id: session };
+  });
   ipcMain.handle('chats:open', (event, id) => {
     const chat = readChat(project, id);
     if (!chat) return null;
@@ -953,10 +970,12 @@ app.whenReady().then(() => {
         onControl: showControlBar,
         signal: controller.signal,
       };
+      // The run keeps its own chat (id and memory) even if the user opens another chat while it works.
+      lastRun = { session, history };
       await runAgent(history, String(text).slice(0, 12000), project, options, (payload) => send('agent:event', payload));
-      send('agent:event', { type: 'done', project: projectState() });
+      send('agent:event', { type: 'done', project: projectState(), chat: lastRun.session });
     } catch (error) {
-      send('agent:event', { type: 'error', error: error.message, project: projectState() });
+      send('agent:event', { type: 'error', error: error.message, project: projectState(), chat: lastRun?.session });
     } finally {
       if (activeAbortController === controller) activeAbortController = null;
       setAgentActive(false);

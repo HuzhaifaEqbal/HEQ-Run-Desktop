@@ -273,7 +273,35 @@ export const Studio: React.FC<StudioProps> = (props) => {
   // ----- Free layers: texts, drawings and characters placed anywhere, at any time -----
   const layers: LightMotionLayer[] = spec.lightmotion?.layers ?? [];
   const setLayers = (next: LightMotionLayer[], record = true) => commit({...spec, lightmotion: {...(spec.lightmotion || {identity}), layers: next}}, record);
-  const [layerId, setLayerId] = useState<string | null>(null);
+  const [layerId, setLayerIdOnly] = useState<string | null>(null);
+  // More than one layer can be selected (Shift or Ctrl + click): `layerId` is the one the inspector shows,
+  // `extra` holds the others. Moving, deleting and duplicating act on all of them together.
+  const [extra, setExtra] = useState<string[]>([]);
+  const setLayerId = (id: string | null) => {
+    setLayerIdOnly(id);
+    setExtra([]);
+  };
+  const picked = layerId ? [layerId, ...extra.filter((x) => x !== layerId)] : [];
+  const isPicked = (id: string) => picked.includes(id);
+  // Shift/Ctrl + click adds or removes a layer; a plain click on a layer that is already in the group keeps the group,
+  // so the whole group can be dragged.
+  const pickLayer = (id: string, add: boolean) => {
+    if (add) {
+      if (!layerId) return setLayerIdOnly(id);
+      if (id === layerId) {
+        const [next, ...rest] = extra;
+        setLayerIdOnly(next ?? null);
+        return setExtra(rest);
+      }
+      return setExtra(extra.includes(id) ? extra.filter((x) => x !== id) : [...extra, id]);
+    }
+    if (isPicked(id) && picked.length > 1) {
+      setLayerIdOnly(id);
+      setExtra(picked.filter((x) => x !== id));
+      return;
+    }
+    setLayerId(id);
+  };
   const layer = layers.find((l) => l.id === layerId) ?? null;
   const newId = () => `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   // A picture from this computer becomes an image layer. It travels inside the video file's data, so it is kept small.
@@ -343,6 +371,20 @@ export const Studio: React.FC<StudioProps> = (props) => {
     setLayers([...layers, copy]);
     setLayerId(copy.id);
   };
+  // The same, for every selected layer at once (one undo step).
+  const removePicked = () => {
+    const gone = new Set(picked);
+    setLayers(layers.filter((l) => !gone.has(l.id)));
+    setLayerId(null);
+  };
+  const duplicatePicked = () => {
+    const copies = layers
+      .filter((l) => isPicked(l.id))
+      .map((l) => ({...l, id: newId(), x: l.x + 40, y: l.y + 40, keyframes: l.keyframes?.map((k) => ({...k, x: k.x + 40, y: k.y + 40}))}));
+    setLayers([...layers, ...copies]);
+    setLayerIdOnly(copies[0]?.id ?? null);
+    setExtra(copies.slice(1).map((c) => c.id));
+  };
 
   // ----- Selection follows the playhead while playing -----
   const [selected, setSelected] = useState(0);
@@ -403,10 +445,16 @@ export const Studio: React.FC<StudioProps> = (props) => {
         redo();
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && layer) {
         e.preventDefault();
-        removeLayer(layer.id);
+        removePicked();
       } else if (mod && e.key.toLowerCase() === 'd' && layer) {
         e.preventDefault();
-        duplicateLayer(layer);
+        duplicatePicked();
+      } else if (mod && e.key.toLowerCase() === 'a') {
+        // every layer showing at the playhead
+        e.preventDefault();
+        const showing = layers.filter((l) => t >= l.start && t < l.end).map((l) => l.id);
+        setLayerIdOnly(showing[0] ?? null);
+        setExtra(showing.slice(1));
       } else if (e.key === 'Escape') {
         setLayerId(null);
       } else if (e.key.toLowerCase() === 's' && !mod) {
@@ -437,15 +485,39 @@ export const Studio: React.FC<StudioProps> = (props) => {
 
   // ----- Dragging layers on the preview -----
   const overlay = useRef<HTMLDivElement>(null);
-  const hitDrag = useRef<{id: string; mode: 'move' | 'scale' | 'rotate'; px: number; py: number; st: LayerState; cx: number; cy: number} | null>(null);
+  const hitDrag = useRef<{
+    id: string;
+    mode: 'move' | 'scale' | 'rotate';
+    px: number;
+    py: number;
+    st: LayerState;
+    cx: number;
+    cy: number;
+    group: {id: string; st: LayerState}[];
+  } | null>(null);
   const onHitDown = (l: LightMotionLayer, mode: 'move' | 'scale' | 'rotate') => (e: React.PointerEvent) => {
     e.stopPropagation();
     if (playing) pause();
+    const add = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (add && mode === 'move') return pickLayer(l.id, true);
     overlay.current?.setPointerCapture(e.pointerId);
-    setLayerId(l.id);
-    const st = layerStateAt(l, clamp(t - l.start, 0, l.end - l.start));
+    // a layer already in a group drags the whole group; any other layer starts a new selection
+    const group = mode === 'move' && isPicked(l.id) && picked.length > 1 ? picked : [l.id];
+    if (group.length > 1) pickLayer(l.id, false);
+    else setLayerId(l.id);
+    const at = (x: LightMotionLayer) => layerStateAt(x, clamp(t - x.start, 0, x.end - x.start));
+    const st = at(l);
     const r = overlay.current!.getBoundingClientRect();
-    hitDrag.current = {id: l.id, mode, px: e.clientX, py: e.clientY, st, cx: r.left + st.x * scale, cy: r.top + st.y * scale};
+    hitDrag.current = {
+      id: l.id,
+      mode,
+      px: e.clientX,
+      py: e.clientY,
+      st,
+      cx: r.left + st.x * scale,
+      cy: r.top + st.y * scale,
+      group: layers.filter((x) => group.includes(x.id)).map((x) => ({id: x.id, st: at(x)})),
+    };
     dragStart.current = spec;
   };
   const onOverlayMove = (e: React.PointerEvent) => {
@@ -453,7 +525,26 @@ export const Studio: React.FC<StudioProps> = (props) => {
     const l = d && layers.find((x) => x.id === d.id);
     if (!d || !l) return;
     if (d.mode === 'move') {
-      transformLayer(l, {x: Math.round(d.st.x + (e.clientX - d.px) / scale), y: Math.round(d.st.y + (e.clientY - d.py) / scale)}, false);
+      const dx = (e.clientX - d.px) / scale;
+      const dy = (e.clientY - d.py) / scale;
+      if (d.group.length > 1) {
+        // every layer of the group moves by the same amount, in one change
+        const moved = new Map(d.group.map((g) => [g.id, {x: Math.round(g.st.x + dx), y: Math.round(g.st.y + dy)}]));
+        const local = (x: LightMotionLayer) => clamp(t - x.start, 0, x.end - x.start);
+        setLayers(
+          layers.map((x) => {
+            const p = moved.get(x.id);
+            if (!p) return x;
+            if (!x.keyframes?.length) return {...x, ...p};
+            const k = {...layerStateAt(x, local(x)), ...p, t: Number(local(x).toFixed(2))};
+            const i = x.keyframes.findIndex((q) => Math.abs(q.t - local(x)) < 0.05);
+            return {...x, keyframes: i >= 0 ? x.keyframes.map((q, j) => (j === i ? k : q)) : [...x.keyframes, k].sort((a, b) => a.t - b.t)};
+          }),
+          false
+        );
+        return;
+      }
+      transformLayer(l, {x: Math.round(d.st.x + dx), y: Math.round(d.st.y + dy)}, false);
     } else if (d.mode === 'scale') {
       const from = Math.hypot(d.px - d.cx, d.py - d.cy) || 1;
       const now = Math.hypot(e.clientX - d.cx, e.clientY - d.cy);
@@ -676,7 +767,23 @@ export const Studio: React.FC<StudioProps> = (props) => {
   };
 
   const layerNow = layer ? layerStateAt(layer, clamp(t - layer.start, 0, layer.end - layer.start)) : null;
-  const layerInspector = layer && layerNow && (
+  // With several layers selected, the panel acts on all of them; with one, it is that layer's full inspector.
+  const groupPanel = picked.length > 1 && (
+    <aside className="st-panel st-inspector">
+      <div className="st-panel-head">
+        <strong>{picked.length} طبقات محددة</strong>
+        <button type="button" className="st-icon" onClick={() => setLayerId(null)} aria-label="إلغاء التحديد"><Svg d={I.x} size={15} /></button>
+      </div>
+      <div className="st-panel-body">
+        <p className="st-muted">اسحب أي وحدة منها لتتحرك كلها مع بعض، على الفيديو أو على الخط الزمني. Shift أو Ctrl مع الكبسة بيضيف طبقة أو بيشيلها.</p>
+        <div className="st-row">
+          <button type="button" className="st-btn-sm" onClick={duplicatePicked}>نسخ الكل (Ctrl+D)</button>
+          <button type="button" className="st-btn-sm st-danger" onClick={removePicked}>احذف الكل</button>
+        </div>
+      </div>
+    </aside>
+  );
+  const layerInspector = groupPanel || (layer && layerNow && (
     <aside className="st-panel st-inspector">
       <div className="st-panel-head">
         <strong>{layer.kind === 'text' ? 'طبقة نص' : layer.kind === 'image' ? 'صورة من جهازك' : layer.kind === 'drawing' ? `رسمة: ${nameOf(layer.value)}` : `شخصية: ${nameOf(layer.value)}`}</strong>
@@ -735,7 +842,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
         </div>
       </div>
     </aside>
-  );
+  ));
 
   const inspector = layerInspector || scene && (
     <aside className="st-panel st-inspector">
@@ -825,12 +932,29 @@ export const Studio: React.FC<StudioProps> = (props) => {
     dragStart.current = spec;
   };
   // Layer blocks: drag the body to move a layer in time, its edges to change when it starts or ends.
-  const layerDrag = useRef<{id: string; mode: 'move' | 'start' | 'end'; x: number; start: number; end: number} | null>(null);
+  const layerDrag = useRef<{
+    id: string;
+    mode: 'move' | 'start' | 'end';
+    x: number;
+    start: number;
+    end: number;
+    group: {id: string; start: number; end: number}[];
+  } | null>(null);
   const onLayerDown = (l: LightMotionLayer, mode: 'move' | 'start' | 'end') => (e: React.PointerEvent) => {
     e.stopPropagation();
+    if (mode === 'move' && (e.shiftKey || e.ctrlKey || e.metaKey)) return pickLayer(l.id, true);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setLayerId(l.id);
-    layerDrag.current = {id: l.id, mode, x: e.clientX, start: l.start, end: l.end};
+    const group = mode === 'move' && isPicked(l.id) && picked.length > 1 ? picked : [l.id];
+    if (group.length > 1) pickLayer(l.id, false);
+    else setLayerId(l.id);
+    layerDrag.current = {
+      id: l.id,
+      mode,
+      x: e.clientX,
+      start: l.start,
+      end: l.end,
+      group: layers.filter((x) => group.includes(x.id)).map((x) => ({id: x.id, start: x.start, end: x.end})),
+    };
     dragStart.current = spec;
   };
   const onBoundaryMove = (e: React.PointerEvent) => {
@@ -839,6 +963,15 @@ export const Studio: React.FC<StudioProps> = (props) => {
       const dt = (e.clientX - ld.x) / pps;
       const len = ld.end - ld.start;
       const r = (v: number) => Number(v.toFixed(2));
+      if (ld.mode === 'move' && ld.group.length > 1) {
+        // the group keeps its spacing: the shift stops where the first or the last layer meets an edge
+        const minStart = Math.min(...ld.group.map((g) => g.start));
+        const maxEnd = Math.max(...ld.group.map((g) => g.end));
+        const shift = clamp(dt, -minStart, duration - maxEnd);
+        const at = new Map(ld.group.map((g) => [g.id, {start: r(g.start + shift), end: r(g.end + shift)}]));
+        setLayers(layers.map((x) => (at.has(x.id) ? {...x, ...at.get(x.id)!} : x)), false);
+        return;
+      }
       if (ld.mode === 'move') {
         const s = clamp(ld.start + dt, 0, Math.max(0, duration - len));
         updateLayer(ld.id, {start: r(s), end: r(s + len)}, false);
@@ -940,7 +1073,7 @@ export const Studio: React.FC<StudioProps> = (props) => {
             {layers.map((l) => (
               <div
                 key={l.id}
-                className={`st-layer ${l.id === layerId ? 'on' : ''} st-layer-${l.kind}`}
+                className={`st-layer ${isPicked(l.id) ? 'on' : ''} st-layer-${l.kind}`}
                 style={{left: l.start * pps, width: Math.max(6, (l.end - l.start) * pps), top: 4 + lanes.lane[l.id] * 26}}
                 onPointerDown={onLayerDown(l, 'move')}
                 title={layerName(l)}
@@ -1025,11 +1158,12 @@ export const Studio: React.FC<StudioProps> = (props) => {
                 const box = layerBox(l);
                 const w = box.w * st.scale * scale;
                 const h = box.h * st.scale * scale;
-                const on = l.id === layerId;
+                // the handles show on the main one only when it is alone; every selected layer is outlined
+                const on = l.id === layerId && picked.length === 1;
                 return (
                   <div
                     key={l.id}
-                    className={`st-hit ${on ? 'on' : ''}`}
+                    className={`st-hit ${on || isPicked(l.id) ? 'on' : ''}`}
                     style={{left: st.x * scale - w / 2, top: st.y * scale - h / 2, width: w, height: h, transform: `rotate(${st.rotation}deg)`}}
                     onPointerDown={onHitDown(l, 'move')}
                   >
