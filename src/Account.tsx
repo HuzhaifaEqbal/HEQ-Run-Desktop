@@ -213,7 +213,7 @@ type Props = {
 export function Account({
   email,
   user,
-  server = 'https://heq-run-6hf7.onrender.com',
+  server = 'https://app.heqrun.com',
   appVersion,
   planName,
   usage,

@@ -177,7 +177,7 @@ export function installDevBridgeIfNeeded() {
     status: async () => ({
       signedIn: true,
       appVersion: '0.4.3',
-      server: 'https://heq-run-6hf7.onrender.com',
+      server: 'https://app.heqrun.com',
       motionReady: true,
       user: {
         name: 'حذيفة إقبال',

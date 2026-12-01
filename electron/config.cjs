@@ -2,8 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app } = require('electron');
 
-// The live site by default; HEQ_SERVER points the app at a local server while developing.
-const SERVER = (process.env.HEQ_SERVER || 'https://heq-run-6hf7.onrender.com').replace(/\/+$/, '');
+// The live server by default (app.heqrun.com, the same Render service as before); HEQ_SERVER points the app at a
+// local server while developing.
+const SERVER = (process.env.HEQ_SERVER || 'https://app.heqrun.com').replace(/\/+$/, '');
 
 // The installed app carries its own render engine; while developing it uses the HEQ Run project:
 // the main checkout (HEQ-Run-repo beside this app's folder) when it is there, otherwise the older copy.

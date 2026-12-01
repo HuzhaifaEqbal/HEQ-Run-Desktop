@@ -982,7 +982,7 @@ function Plans({
   models,
   usage,
   user,
-  server = 'https://heq-run-6hf7.onrender.com',
+  server = 'https://app.heqrun.com',
   onRefresh,
 }: {
   models: Models | null;

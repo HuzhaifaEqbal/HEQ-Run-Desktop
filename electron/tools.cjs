@@ -464,7 +464,7 @@ async function fetchPublicUrl(url) {
     throw plain('يُسمح فقط بقراءة روابط HTTPS عامة صالحة.', 'invalid_url');
   }
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'HEQRunAgent/0.4 (+https://heq-run-6hf7.onrender.com)' },
+    headers: { 'User-Agent': 'HEQRunAgent/0.4 (+https://heqrun.com)' },
     signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
   if (!res || !res.ok) {
