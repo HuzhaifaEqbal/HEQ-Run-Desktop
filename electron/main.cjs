@@ -15,6 +15,7 @@ const { runAgent } = require('./agent.cjs');
 const { setBrowserStateListener, browserOpen, showBrowserWindow, closeBrowserWindow, browserPick, setAgentActive } = require('./browser.cjs');
 const { deleteChat, listChats, readChat, recentProjects, rememberProject, saveChat } = require('./history.cjs');
 const { deleteRecipe, listRecipes, readRecipe, saveRecipe, userFolder } = require('./recipes.cjs');
+const remote = require('./remote.cjs');
 
 // Project files reach the window through their own scheme, never through open file access.
 // Development only: keep tests out of the real Documents folder.
@@ -603,7 +604,33 @@ app.whenReady().then(() => {
   });
   ipcMain.on('live:agent', (event, update) => {
     if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:agent', update);
+    remote.setStatus(update);
   });
+
+  // Phone remote (Settings > connections): the phone's commands arrive here and run as if clicked in the app.
+  remote.init({
+    onTask: (task) => {
+      if (win && !win.isDestroyed()) win.webContents.send('live:task', String(task).slice(0, 4000));
+    },
+    onStop: () => {
+      if (win && !win.isDestroyed()) win.webContents.send('live:stopAgent');
+    },
+    onPermission: (id, action) => {
+      const resolver = pendingCommandConfirmations.get(id);
+      if (!resolver) return;
+      pendingCommandConfirmations.delete(id);
+      resolver({ action: ['allow', 'always'].includes(action) ? action : 'deny' });
+    },
+    onEmail: (id, action) => {
+      const resolver = pendingEmails.get(id);
+      if (!resolver) return;
+      pendingEmails.delete(id);
+      void resolver({ action });
+    },
+    onChange: (state) => send('remote:state', state),
+  });
+  ipcMain.handle('remote:get', () => remote.state());
+  ipcMain.handle('remote:set', (event, on) => remote.setEnabled(Boolean(on)));
   ipcMain.on('live:showApp', () => {
     if (win && !win.isDestroyed()) {
       win.show();
@@ -872,10 +899,12 @@ app.whenReady().then(() => {
           pendingCommandConfirmations.set(req.id, (decision) => {
             send('agent:event', { type: 'command_resolved', id: req.id, decision });
             if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:confirmDone', { id: req.id });
+            remote.clearPermission(req.id);
             resolve(decision);
           });
           send('agent:event', { type: 'confirm_command', request: req });
           if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:confirm', req);
+          remote.setPermission(req);
         });
 
       // An email Hajeen drafted: a card in the chat (and on the floating window during a call) where the user
@@ -899,10 +928,12 @@ app.whenReady().then(() => {
             } else outcome = { sent: false, cancelled: true, message: 'ألغى المستخدم الإيميل.' };
             send('agent:event', { type: 'email_result', id: draft.id, result: outcome });
             if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:emailDone', { id: draft.id, result: outcome });
+            remote.clearEmail(draft.id);
             resolve(outcome);
           });
           send('agent:event', { type: 'confirm_email', draft });
           if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:email', draft);
+          remote.setEmail(draft);
         });
 
       const allowedModels = new Set(['auto', 'pro', 'hybrid', 'lite', 'ultra']);

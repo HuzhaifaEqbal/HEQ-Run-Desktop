@@ -52,6 +52,7 @@ const SI = {
   open: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6',
   pointer: 'M5 3l6 16 2.2-6.8L20 10z',
   mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
+  phone: 'M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18.5h2',
 };
 function SvgIcon({ d, size = 16 }: { d: string; size?: number }) {
   return (
@@ -125,6 +126,40 @@ function PermissionToggles() {
         </div>
       ))}
     </>
+  );
+}
+
+// Phone remote: when on, HEQ Run on the phone (same account) sees what Hajeen is doing here, answers his permissions
+// and emails, and hands him tasks, also from a call. Off by default.
+function PhoneRemoteRow() {
+  const heq = (window as any).heq;
+  const [state, setState] = useState<{ enabled: boolean; online: boolean }>({ enabled: false, online: false });
+  useEffect(() => {
+    void heq?.remoteGet?.().then((s: any) => s && setState(s)).catch(() => {});
+    return heq?.onRemote?.((s: any) => s && setState(s));
+  }, []);
+  const toggle = async () => {
+    const s = await heq?.remoteSet?.(!state.enabled).catch(() => null);
+    if (s) setState(s);
+  };
+  return (
+    <div className="set2-card set2-row">
+      <span className="set2-tile">
+        <SvgIcon d={SI.phone} size={18} />
+      </span>
+      <div className="set2-row-text">
+        <b>
+          التحكم من الجوال{' '}
+          {state.enabled && <span className={`set2-dot ${state.online ? 'ok' : 'off'}`} title={state.online ? 'متصل' : 'عم يتصل'} />}
+        </b>
+        <span className="set2-muted">
+          {state.enabled
+            ? 'من تبويب «الكمبيوتر» بتطبيق الجوال: تشوف الشغل، توافق، وتبعت مهام، حتى بالمكالمة'
+            : 'شغّله لتتابع هجين وتوافق على طلباته وتبعتله مهام من جوالك'}
+        </span>
+      </div>
+      <Switch on={state.enabled} onChange={() => void toggle()} label="التحكم من الجوال" />
+    </div>
   );
 }
 
@@ -376,6 +411,7 @@ export function Account({
 
         {section === 'connections' && (
           <div className="set2-stack">
+            <PhoneRemoteRow />
             <GmailRow />
             <div className="set2-card set2-row">
               <span className="set2-tile">

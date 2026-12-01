@@ -1369,8 +1369,9 @@ export function App() {
     ];
     return () => offs.forEach((off) => off?.());
   }, []);
+  // The agent's progress goes to the main process always: the live call and the phone remote both read it there.
   useEffect(() => {
-    if (liveOn) window.heq.liveAgentUpdate?.(liveStatus());
+    window.heq.liveAgentUpdate?.(liveStatus());
   }, [liveOn, busy, steps]);
   useEffect(() => {
     void window.heq

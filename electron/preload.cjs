@@ -56,6 +56,14 @@ contextBridge.exposeInMainWorld('heq', {
   liveStopAgent: () => ipcRenderer.send('live:stopAgent'),
   liveAgentUpdate: (update) => ipcRenderer.send('live:agent', update),
   liveShowApp: () => ipcRenderer.send('live:showApp'),
+  // Phone remote: the switch in Settings, and its live state (on, connected).
+  remoteGet: () => ipcRenderer.invoke('remote:get'),
+  remoteSet: (on) => ipcRenderer.invoke('remote:set', on),
+  onRemote: (callback) => {
+    const wrapped = (_event, data) => callback(data);
+    ipcRenderer.on('remote:state', wrapped);
+    return () => ipcRenderer.removeListener('remote:state', wrapped);
+  },
   onLive: (channel, callback) => {
     if (!['live:task', 'live:stopAgent', 'live:agent', 'live:closed', 'live:confirm', 'live:confirmDone', 'live:email', 'live:emailDone'].includes(channel)) return () => {};
     const wrapped = (_event, data) => callback(data);
