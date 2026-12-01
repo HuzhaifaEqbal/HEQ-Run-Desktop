@@ -45,6 +45,34 @@ const fromB64 = (b64: string) => {
 
 type Phase = 'connecting' | 'listening' | 'speaking' | 'ended' | 'error';
 
+// The words under Hajeen show one sentence at a time (the one being said now), never the whole conversation.
+const lastSentence = (text: string) => {
+  const parts = text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(?<=[.!?؟…])\s+/)
+    .filter(Boolean);
+  let s = parts[parts.length - 1] || '';
+  if (s.length < 4 && parts.length > 1) s = parts[parts.length - 2];
+  if (s.length > 150) {
+    const cut = s.slice(-150);
+    s = '…' + cut.slice(cut.indexOf(' ') + 1);
+  }
+  return s;
+};
+// Glues a new transcription piece to what came before, with a space where the model left none between sentences.
+const join = (buf: string, piece: string) => (buf && /[.!?؟…,،]$/.test(buf) && !/^\s/.test(piece) ? `${buf} ${piece}` : buf + piece);
+
+// Why a call closed, in words the user understands (Google's own reason is kept, short, for us to read in reports).
+const closeNote = (code: number, reason: string) => {
+  const r = reason.toLowerCase();
+  if (/quota|resource_exhausted|billing/.test(r)) return 'خدمة الصوت مشغولة الآن. جرّب بعد قليل.';
+  if (/expire|token|auth|permission|unauth/.test(r)) return 'انتهت صلاحية جلسة المكالمة. ابدأ مكالمة جديدة.';
+  if (/deadline|duration|session.*(limit|end)|too long/.test(r)) return 'وصلت المكالمة لحدّها الأقصى. ابدأ مكالمة جديدة.';
+  if (code === 1006) return 'انقطع الاتصال بالإنترنت.';
+  return 'انتهت المكالمة.';
+};
+
 export function LiveOverlay({ voice }: { voice: string }) {
   const persona = personaById(voice);
   const [phase, setPhase] = useState<Phase>('connecting');
@@ -126,39 +154,73 @@ export function LiveOverlay({ voice }: { voice: string }) {
       }
     });
 
-    (async () => {
+    let minuteTimer = 0;
+    let endTimer = 0;
+    let saidBuf = ''; // everything Hajeen said in his current turn
+    let heardBuf = ''; // everything the user said since Hajeen last spoke
+    let modelTurnOpen = false;
+    let userTurnOpen = false;
+
+    // Ends the call on screen with the reason, then closes the floating window (the live button resets with it).
+    const finish = (p: Phase, text: string) => {
+      if (!alive) return;
+      window.clearInterval(minuteTimer);
+      const s = ws;
+      ws = null;
+      try {
+        s?.close();
+      } catch {}
+      setPhase(p);
+      setSaid('');
+      setHeard('');
+      setNote(text);
+      window.clearTimeout(endTimer);
+      endTimer = window.setTimeout(() => void window.heq.liveClose?.(), 6000);
+    };
+
+    // Opens a session with a fresh one-use token. If Google closes it before it is ready, it tries once more.
+    const connect = async (attempt: number) => {
       const tok = await window.heq.liveToken?.(voice);
       if (!alive) return;
       if (!tok?.ok || !tok.token) {
-        setPhase('error');
-        setNote(tok?.error === 'voice_paid' ? 'هذه الشخصية للخطط المدفوعة. اختر شخصية مجانية أو رقِّ خطتك.' : tok?.error === 'insufficient_credits' ? 'رصيدك لا يكفي لبدء مكالمة.' : 'تعذّر بدء المكالمة. حاول مرة أخرى.');
-        return;
+        return finish(
+          'error',
+          tok?.error === 'voice_paid'
+            ? 'هذه الشخصية للخطط المدفوعة. اختر شخصية مجانية أو رقِّ خطتك.'
+            : tok?.error === 'credits_exhausted'
+              ? 'رصيدك لا يكفي لبدء مكالمة.'
+              : tok?.error === 'offline'
+                ? 'لا يوجد اتصال بالإنترنت.'
+                : 'تعذّر بدء المكالمة. حاول مرة أخرى.'
+        );
       }
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).catch(() => null);
-      if (!alive) return;
       if (!micStream) {
-        setPhase('error');
-        setNote('لم يُسمح بالوصول إلى الميكروفون.');
-        return;
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).catch(() => null);
+        if (!alive) return;
+        if (!micStream) return finish('error', 'لم يُسمح بالوصول إلى الميكروفون.');
       }
-      playCtx = new AudioContext({ sampleRate: 24000 });
-      analyser = playCtx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.connect(playCtx.destination);
-      const meterBuf = new Float32Array(analyser.fftSize);
-      const meter = () => {
-        analyser!.getFloatTimeDomainData(meterBuf);
-        let sum = 0;
-        for (let i = 0; i < meterBuf.length; i++) sum += meterBuf[i] * meterBuf[i];
-        levelRef.current = Math.min(1, Math.sqrt(sum / meterBuf.length) * 4);
+      if (!playCtx) {
+        playCtx = new AudioContext({ sampleRate: 24000 });
+        analyser = playCtx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.connect(playCtx.destination);
+        const meterBuf = new Float32Array(analyser.fftSize);
+        const meter = () => {
+          analyser!.getFloatTimeDomainData(meterBuf);
+          let sum = 0;
+          for (let i = 0; i < meterBuf.length; i++) sum += meterBuf[i] * meterBuf[i];
+          levelRef.current = Math.min(1, Math.sqrt(sum / meterBuf.length) * 4);
+          meterRaf = requestAnimationFrame(meter);
+        };
         meterRaf = requestAnimationFrame(meter);
-      };
-      meterRaf = requestAnimationFrame(meter);
-      micCtx = new AudioContext({ sampleRate: 16000 });
-      ws = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(tok.token)}`);
-      wsRef.current = ws;
-      ws.onopen = () =>
-        ws!.send(
+        micCtx = new AudioContext({ sampleRate: 16000 });
+      }
+      let ready = false;
+      const sock = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token=${encodeURIComponent(tok.token)}`);
+      ws = sock;
+      wsRef.current = sock;
+      sock.onopen = () =>
+        sock.send(
           JSON.stringify({
             setup: {
               model: tok.model,
@@ -170,21 +232,33 @@ export function LiveOverlay({ voice }: { voice: string }) {
             },
           })
         );
-      ws.onmessage = async (ev) => {
+      sock.onmessage = async (ev) => {
+        if (ws !== sock) return;
         const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : await (ev.data as Blob).text());
         if (msg.setupComplete) {
+          ready = true;
           setPhase('listening');
-          const src = micCtx!.createMediaStreamSource(micStream!);
-          proc = micCtx!.createScriptProcessor(2048, 1, 1);
-          src.connect(proc);
-          proc.connect(micCtx!.destination);
-          proc.onaudioprocess = (e) => {
-            if (mutedRef.current || ws?.readyState !== WebSocket.OPEN) return;
-            const f = e.inputBuffer.getChannelData(0);
-            const pcm = new Int16Array(f.length);
-            for (let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
-            ws.send(JSON.stringify({ realtimeInput: { audio: { data: toB64(new Uint8Array(pcm.buffer)), mimeType: 'audio/pcm;rate=16000' } } }));
-          };
+          setNote('');
+          setSaid('');
+          if (!proc) {
+            const src = micCtx!.createMediaStreamSource(micStream!);
+            proc = micCtx!.createScriptProcessor(2048, 1, 1);
+            src.connect(proc);
+            proc.connect(micCtx!.destination);
+            proc.onaudioprocess = (e) => {
+              if (mutedRef.current || ws?.readyState !== WebSocket.OPEN) return;
+              const f = e.inputBuffer.getChannelData(0);
+              const pcm = new Int16Array(f.length);
+              for (let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
+              ws.send(JSON.stringify({ realtimeInput: { audio: { data: toB64(new Uint8Array(pcm.buffer)), mimeType: 'audio/pcm;rate=16000' } } }));
+            };
+          }
+          // The first minute came with the call; each further minute is paid as it starts.
+          window.clearInterval(minuteTimer);
+          minuteTimer = window.setInterval(async () => {
+            const r = await window.heq.liveMinute?.();
+            if (r && !r.ok && r.status === 402) finish('ended', 'خلص رصيدك، فانتهت المكالمة.');
+          }, 60000);
           return;
         }
         for (const call of msg.toolCall?.functionCalls || []) {
@@ -204,37 +278,56 @@ export function LiveOverlay({ voice }: { voice: string }) {
         if (sc.interrupted) {
           stopPlayback();
           setPhase('listening');
+          saidBuf = '';
+          modelTurnOpen = false;
           setSaid('');
         }
-        if (sc.inputTranscription?.text) setHeard((h) => (h + sc.inputTranscription.text).slice(-160));
+        if (sc.inputTranscription?.text) {
+          if (!userTurnOpen) {
+            heardBuf = '';
+            userTurnOpen = true;
+          }
+          heardBuf = join(heardBuf, sc.inputTranscription.text);
+          setSaid('');
+          setHeard(lastSentence(heardBuf));
+        }
         if (sc.outputTranscription?.text) {
+          if (!modelTurnOpen) {
+            saidBuf = '';
+            modelTurnOpen = true;
+          }
+          userTurnOpen = false;
+          saidBuf = join(saidBuf, sc.outputTranscription.text);
           setHeard('');
-          setSaid((s) => (s + sc.outputTranscription.text).slice(-220));
+          setSaid(lastSentence(saidBuf));
         }
         for (const p of sc.modelTurn?.parts || []) if (p.inlineData?.data) play(p.inlineData.data);
         if (sc.turnComplete) {
+          modelTurnOpen = false;
           clear.current = window.setTimeout(() => {
             setSaid('');
             setHeard('');
           }, 7000);
         }
       };
-      ws.onclose = () => {
-        if (alive) {
-          setPhase('ended');
-          setNote('انتهت المكالمة.');
+      // An error is always followed by close, which carries Google's reason.
+      sock.onclose = (e) => {
+        if (!alive || ws !== sock) return;
+        console.warn('live call closed', e.code, e.reason);
+        if (!ready && attempt === 0) {
+          ws = null;
+          void connect(1);
+          return;
         }
+        finish('ended', closeNote(e.code, String(e.reason || '')));
       };
-      ws.onerror = () => {
-        if (alive) {
-          setPhase('error');
-          setNote('انقطع الاتصال.');
-        }
-      };
-    })();
+    };
+    void connect(0);
 
     return () => {
       alive = false;
+      window.clearInterval(minuteTimer);
+      window.clearTimeout(endTimer);
       cancelAnimationFrame(meterRaf);
       offAgent?.();
       stopPlayback();

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CoreOrb } from './CoreOrb';
 import { PersonaPicker } from './live/PersonaPicker';
+import { PersonaArt } from './live/PersonaArt';
 import { personaById, saveVoice, savedVoice } from './live/personas';
 import { FileTree } from './FileTree';
 import { WelcomeShowcase } from './welcome/WelcomeShowcase';
@@ -190,6 +191,7 @@ declare global {
       // Real-time live voice in the floating window (electron/main.cjs openLiveWindow).
       liveOpen?: (voice: string) => Promise<unknown>;
       liveClose?: () => Promise<unknown>;
+      liveMinute?: () => Promise<{ ok: boolean; error?: string; status?: number }>;
       liveToken?: (voice: string) => Promise<{ ok: boolean; token?: string; model?: string; voice?: string; error?: string }>;
       liveTask?: (task: string) => void;
       liveStopAgent?: () => void;
@@ -417,6 +419,10 @@ const ICONS = {
   target: 'M12 2v4M12 18v4M2 12h4M18 12h4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   waves: 'M2 12h2M6 8v8M10 5v14M14 8v8M18 10v4M22 12h0',
   paperPlane: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
+  bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4',
+  map: 'M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',
+  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
 };
 
 function toolIconPath(name: string): string {
@@ -2614,53 +2620,89 @@ export function App() {
                     }
                   }}
                 />
-                </div>
 
+                {/* One row, two groups: what you add to the message (files, voice, a call with Hajeen) on one side,
+                    how Hajeen works (mode, model) and send on the other. */}
                 <div className="composer-toolbar">
-                  <div className="composer-controls">
-                    <button
-                      type="button"
-                      className="composer-tool-btn"
-                      onClick={attachFiles}
-                      title="إرفاق صور أو ملفات (أو اسحبها وأفلتها هنا)"
-                    >
-                      <Icon d={ICONS.attach} size={14} />
+                  <div className="cb-group">
+                    <button type="button" className="cb-icon" onClick={attachFiles} title="إرفاق صور أو ملفات (أو اسحبها وأفلتها هنا)" aria-label="إرفاق ملفات">
+                      <Icon d={ICONS.attach} size={15} />
                     </button>
-
                     <button
                       type="button"
-                      className={`composer-tool-btn ${recording ? 'recording' : ''}`}
+                      className={`cb-icon ${recording ? 'is-rec' : ''}`}
                       onClick={() => void toggleVoiceInput()}
                       disabled={transcribing}
-                      title={recording ? 'إيقاف التسجيل الصوتي' : transcribing ? 'جارٍ تحويل الصوت إلى نص…' : 'إدخال صوتي (تحدّث مع هجين)'}
+                      title={recording ? 'إيقاف التسجيل الصوتي' : transcribing ? 'جارٍ تحويل الصوت إلى نص…' : 'اكتب بصوتك'}
+                      aria-label="إدخال صوتي"
                     >
-                      <Icon d={ICONS.mic} size={14} />
+                      <Icon d={ICONS.mic} size={15} />
                     </button>
+                    <span className="cb-sep" aria-hidden="true" />
+                    <div className={`cb-call ${liveOn ? 'is-on' : ''}`}>
+                      <button
+                        type="button"
+                        className="cb-call-main"
+                        onClick={() => setLiveOn((v) => !v)}
+                        title={liveOn ? 'إنهاء المكالمة' : `مكالمة مع هجين بصوت ${personaById(liveVoice).nameAr}`}
+                      >
+                        <span className="cb-face">
+                          <PersonaArt id={liveVoice} size={36}still={!liveOn} state={liveOn ? 'listening' : 'idle'} />
+                        </span>
+                        <span>{liveOn ? 'إنهاء' : 'مكالمة'}</span>
+                      </button>
+                      <button type="button" className="cb-call-pick" onClick={() => setPersonaPickerOpen(true)} title="اختر شخصية هجين وصوته" aria-label="اختر شخصية هجين وصوته">
+                        <Icon d={ICONS.chevron} size={12} />
+                      </button>
+                    </div>
+                  </div>
 
-                    <button
-                      type="button"
-                      className={`composer-tool-btn live-toggle ${liveOn ? 'recording' : ''}`}
-                      onClick={() => setLiveOn((v) => !v)}
-                      title={liveOn ? 'إنهاء المحادثة المباشرة' : 'محادثة مباشرة: احكي مع هجين بالصوت وهو بيشتغل'}
+                  <div className="cb-group">
+                    <Menu
+                      up
+                      className="cb-pill"
+                      title="طريقة عمل هجين"
+                      label={
+                        <span className="cb-pill-label">
+                          <Icon d={mode === 'plan' ? ICONS.map : mode === 'ask' ? ICONS.shield : ICONS.bolt} size={13} />
+                          <span>{mode === 'plan' ? 'تخطيط' : mode === 'ask' ? 'موافقة ذكية' : 'تلقائي'}</span>
+                        </span>
+                      }
                     >
-                      <Icon d={ICONS.waves} size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="composer-tool-btn persona-btn"
-                      onClick={() => setPersonaPickerOpen(true)}
-                      title={`شخصية هجين في المكالمة: ${personaById(liveVoice).nameAr}`}
-                      aria-label="اختر شخصية هجين وصوته"
-                    >
-                      {personaById(liveVoice).nameAr}
-                    </button>
+                      {(close) =>
+                        (
+                          [
+                            ['auto', 'تلقائي', 'ينفّذ المهمة كاملة وحده', ICONS.bolt],
+                            ['ask', 'موافقة ذكية', 'يسألك قبل الخطوات الحساسة', ICONS.shield],
+                            ['plan', 'تخطيط', 'يكتب الخطة أولاً وينتظر موافقتك', ICONS.map],
+                          ] as const
+                        ).map(([id, label, hint, icon]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`menu-item cb-mode-item ${mode === id ? 'active' : ''}`}
+                            onClick={() => {
+                              close();
+                              setMode(id);
+                            }}
+                          >
+                            <Icon d={icon} size={15} />
+                            <span className="cb-mode-text">
+                              <span>{label}</span>
+                              <span className="muted small">{hint}</span>
+                            </span>
+                            {mode === id && <Icon d={ICONS.check} size={14} />}
+                          </button>
+                        ))
+                      }
+                    </Menu>
 
                     <Menu
                       up
-                      alignStart
-                      className="composer-model-btn"
+                      className="cb-pill"
+                      title="النموذج"
                       label={
-                        <span className="composer-model-label">
+                        <span className="cb-pill-label">
                           <Icon d={ICONS.spark} size={13} />
                           <span>{currentModelObj.name}</span>
                         </span>
@@ -2688,36 +2730,9 @@ export function App() {
                       }
                     </Menu>
 
-                    <div className="composer-mode-pills" role="radiogroup" aria-label="وضع التنفيذ">
-                      {(
-                        [
-                          ['plan', 'تخطيط'],
-                          ['ask', 'موافقة ذكية'],
-                          ['auto', 'تلقائي'],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          role="radio"
-                          aria-checked={mode === id}
-                          className={mode === id ? 'on' : ''}
-                          onClick={() => setMode(id)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="composer-slash-btn"
-                      onClick={() => setInput('/')}
-                      title="إدراج مهارة (/)"
-                    >
+                    <button type="button" className="cb-icon cb-slash" onClick={() => setInput('/')} title="إدراج مهارة (/)" aria-label="إدراج مهارة">
                       /
                     </button>
-                  </div>
 
                   {busy ? (
                     <button type="button" className="send-icon stop" onClick={() => window.heq.abort?.()} aria-label="إيقاف التنفيذ" title="إيقاف التنفيذ">
@@ -2735,6 +2750,8 @@ export function App() {
                       <Icon d={ICONS.send} size={17} />
                     </button>
                   )}
+                  </div>
+                </div>
                 </div>
               </div>
             </footer>

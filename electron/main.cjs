@@ -118,9 +118,13 @@ function projectState() {
 // HEQ Run). It runs the real-time voice session itself; tasks and the agent's progress travel through here.
 let liveWin = null;
 function openLiveWindow(voice) {
+  // Every call starts fresh: a window left from an earlier call (ended by Google, by sleep or by the network) would
+  // only show "the call ended" again, so it is replaced, not reused.
   if (liveWin && !liveWin.isDestroyed()) {
-    liveWin.show();
-    return;
+    const old = liveWin;
+    liveWin = null;
+    old.removeAllListeners('closed');
+    old.destroy();
   }
   const { screen } = require('electron');
   const area = screen.getPrimaryDisplay().workArea;
@@ -148,8 +152,9 @@ function openLiveWindow(voice) {
   liveWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   liveWin.removeMenu();
   liveWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: `live-overlay=${encodeURIComponent(voice || 'Charon')}` });
+  const self = liveWin;
   liveWin.on('closed', () => {
-    liveWin = null;
+    if (liveWin === self) liveWin = null;
     if (win && !win.isDestroyed()) win.webContents.send('live:closed');
   });
 }
@@ -187,6 +192,8 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadToken();
+  // A live call cannot survive the computer sleeping: end it, so the button is ready for a new call on waking.
+  require('electron').powerMonitor.on('suspend', closeLiveWindow);
   // Warm up local HothaifaEqbal/heq-ai-stt-lite GGML model in the background if FFmpeg-whisper is present
   setTimeout(() => void ensureLocalHeqSttModel(app), 3000);
   electronSession.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
@@ -528,6 +535,16 @@ app.whenReady().then(() => {
       return response.ok && data?.token
         ? { ok: true, token: data.token, model: data.model, voice: data.voice }
         : { ok: false, error: data?.error || 'live_unavailable' };
+    } catch {
+      return { ok: false, error: 'offline' };
+    }
+  });
+  // Each further minute of an open call is paid for here; a refusal ends the call in the floating window.
+  ipcMain.handle('live:minute', async () => {
+    try {
+      const response = await api('/api/agent/live-minute', { method: 'POST', body: '{}' });
+      const data = await response.json().catch(() => ({}));
+      return response.ok ? { ok: true } : { ok: false, error: data?.error || 'live_minute_failed', status: response.status };
     } catch {
       return { ok: false, error: 'offline' };
     }

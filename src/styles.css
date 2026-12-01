@@ -1063,7 +1063,41 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
   background: transparent; border: 0; padding: 2px 2px; font-size: 14px; line-height: 1.7; color: var(--fg-strong);
 }
 .composer-field textarea::placeholder { color: var(--subtle); }
-.composer-stack .composer-toolbar { padding: 0 4px; }
+/* The row inside the input card: two glass groups, every control the same height and shape. */
+.composer-field .composer-toolbar { padding: 8px 0 0; flex-wrap: nowrap; }
+.cb-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cb-icon, .cb-pill.menu-button, .cb-call {
+  height: 32px; border-radius: 999px; border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
+  box-shadow: var(--inset-top), 0 1px 2px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  color: var(--muted); transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+:root[data-theme='light'] .cb-icon, :root[data-theme='light'] .cb-pill.menu-button, :root[data-theme='light'] .cb-call {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(244, 244, 245, 0.8));
+  box-shadow: var(--inset-top), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.cb-icon { display: inline-grid; place-items: center; width: 32px; padding: 0; flex: none; }
+.cb-icon:hover:not(:disabled), .cb-pill.menu-button:hover, .cb-call:hover { color: var(--fg-strong); border-color: var(--line-bright); background: var(--glass-hover); }
+.cb-icon:disabled { opacity: 0.45; }
+.cb-icon.is-rec { color: #fff; background: var(--bad); border-color: var(--bad); animation: orb-breathe 0.9s infinite alternate; }
+.cb-slash { font-family: 'JetBrains Mono', monospace; font-size: 13px; }
+.cb-sep { width: 1px; height: 18px; background: var(--line); margin-inline: 2px; }
+.cb-pill.menu-button { display: inline-flex; align-items: center; gap: 4px; padding: 0 10px 0 8px; font-size: 12px; white-space: nowrap; }
+.cb-pill-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--fg); }
+.cb-call { display: inline-flex; align-items: center; overflow: hidden; padding: 0; }
+.cb-call-main { display: inline-flex; align-items: center; gap: 7px; height: 100%; padding: 0 10px 0 5px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.cb-call-pick { display: grid; place-items: center; height: 100%; padding: 0 8px; border: 0; border-inline-start: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+.cb-call-pick:hover { color: var(--fg-strong); background: var(--glass-hover); }
+.cb-face { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px; overflow: hidden; background: rgba(0, 0, 0, 0.35); }
+.cb-call.is-on { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.16); }
+.cb-call.is-on .cb-call-main { color: #fca5a5; }
+.cb-mode-item { display: flex !important; align-items: center; gap: 10px; min-width: 240px; }
+.cb-mode-text { display: flex; flex-direction: column; gap: 1px; flex: 1; text-align: start; }
+@media (max-width: 720px) {
+  .cb-pill-label span, .cb-call-main span:last-child { display: none; }
+  .cb-pill.menu-button { padding: 0 8px; }
+}
 
 /* ── Side panels: one shared look ── */
 .side, .inspector { padding: 12px; gap: 10px; }
@@ -1237,7 +1271,7 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
 @keyframes qsCodeMarker { 0%, 100% { left: 80%; top: 8px; } 20% { left: 74%; top: 24px; } 38% { left: 64%; top: 38px; } 52% { left: 46%; top: 52px; } 70% { left: 85%; top: 80px; } }
 
 /* Composer field: one line tall when empty, text centred vertically, grows as you type */
-.composer-field { display: flex; align-items: center; min-height: 58px; padding: 14px 16px; }
+.composer-field { display: flex; flex-direction: column; align-items: stretch; min-height: 58px; padding: 14px 14px 10px; }
 .composer-field textarea { min-height: 0; height: auto; max-height: 200px; padding: 0 2px; line-height: 1.7; overflow-y: auto; }
 
 
