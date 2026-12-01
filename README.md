@@ -68,7 +68,7 @@ HEQ Run تطبيق على الكمبيوتر فيه هجين: بتحكيله ش�
 
 ## جديد الإصدار v0.4.4
 
-- **مكالمة حية مع Gemini Live:** صوت بالوقت الفعلي، تقاطعه بأي وقت، نافذة عائمة فوق كل التطبيقات، و30 شخصية لكل وحدة رسمتها وصوتها.
+- **مكالمة حية:** صوت بالوقت الفعلي، تقاطعه بأي وقت، نافذة عائمة فوق كل التطبيقات، و30 شخصية لكل وحدة رسمتها وصوتها.
 - **عمل مباشر على جهازك:** هجين يفتح الملفات والمجلدات والتطبيقات والروابط، ويتحكم بالماوس والكيبورد في أي تطبيق، بإذنك ومع شريط إيقاف على الشاشة.
 - **Gmail:** يبحث ويقرأ بريدك بإذنك، وتظهر الرسائل ككرت فيه تعديل وإرسال؛ ما في أي رسالة بتنرسل بدون كبستك. بريدك يبقى بين جهازك وGoogle.
 - **أذونات واضحة:** تحكم بالأذونات من الإعدادات (الفتح، الماوس والكيبورد، قراءة البريد) ومن النافذة العائمة أثناء المكالمة، وحتى بالصوت.
@@ -147,7 +147,7 @@ On [heqrun.com](https://heqrun.com) there are sites Hajeen made, each with the r
 
 ### What's new in v0.4.4
 
-- **Live call with Gemini Live:** real-time voice, interrupt anytime, floating window above every app, and 30 personas with their own drawings and voices.
+- **Live call:** real-time voice, interrupt anytime, floating window above every app, and 30 personas with their own drawings and voices.
 - **Work on your computer:** Hajeen opens files, folders, apps, and links, and controls the mouse and keyboard in any app, with permission and a stop bar on screen.
 - **Gmail:** search and read your mail with permission; emails appear as a card with edit and send, and nothing is sent without your click. Mail stays between your computer and Google.
 - **Permissions:** manage permissions in Settings (open, mouse and keyboard, read email) and in the floating window during a call, also by voice.
