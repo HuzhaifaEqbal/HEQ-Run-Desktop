@@ -307,6 +307,26 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
 }
 .resize-handle:hover::after { background: var(--line-bright); height: 56px; }
 
+/* The two side panels are part of the same surface as the chat: flat, edge to edge, no card, no shadow,
+   and only a thin line between each of them and the chat. */
+.app > .side.glass,
+.app > .inspector.glass {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  margin: 0;
+}
+.app > .side.glass { border-inline-end: 1px solid var(--line); }
+.app > .inspector.glass { border-inline-start: 1px solid var(--line); }
+.app > .inspector.insp-a .insp-rail { background: transparent; }
+/* The drag handle sits on the line itself, so the gap does not show. */
+.app > .resize-handle { width: 9px; margin-inline: -4px; }
+.app > .resize-handle::after { width: 1px; height: 100%; border-radius: 0; }
+.app > .resize-handle:hover::after { width: 2px; height: 100%; background: var(--line-bright); }
+
 /* Start Panel: Project Explorer Card */
 .side {
   flex: none; min-width: 165px; max-width: 40vw; padding: 12px;
