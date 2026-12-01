@@ -8,6 +8,7 @@ import { WelcomeShowcase } from './welcome/WelcomeShowcase';
 import {
   DesktopLightMotionStudio,
   DesktopVideoDropZone,
+  pickDesktopMedia,
   type DesktopDropAction,
   type PickedMediaInfo,
 } from './LightMotionStudio';
@@ -1274,6 +1275,10 @@ export function App() {
   const [sideTab, setSideTab] = useState<'chats' | 'files'>(() => rememberedStr('panel.sideTab', 'chats', ['chats', 'files'] as const));
   const [chatList, setChatList] = useState<{ id: string; title: string; updated: number; count: number }[]>([]);
   const [openChatId, setOpenChatId] = useState('');
+  // A video chosen or dropped on the welcome screen, on its way to Light Motion.
+  const [welcomeMedia, setWelcomeMedia] = useState<PickedMediaInfo | null>(null);
+  const [welcomeDragging, setWelcomeDragging] = useState(false);
+  const [welcomeError, setWelcomeError] = useState('');
   useEffect(() => {
     rememberStr('panel.sideTab', sideTab);
   }, [sideTab]);
@@ -2492,19 +2497,46 @@ export function App() {
           <main className="chat">
             <div className="steps">
               {!steps.length && (
-                <div className="hello">
-                  <CoreOrb mode="idle" size={110} followPointer />
-                  <h2 className="hello-title">
-                    مرحباً، أنا <span className="gradient">هجين</span>
-                  </h2>
-                  <div className="lm-studio-eyebrow">استوديو HEQ الإبداعي</div>
-                  <p className="muted hello-sub">ارفع فيديو للتحويل إلى لايت موشن أو الشرح والقص، أو ابدأ بمهمة سريعة</p>
-                  <DesktopVideoDropZone
-                    onStart={(media, action) => {
-                      setLmSession({ media, action });
-                    }}
-                  />
-                  <WelcomeShowcase onPick={(prompt) => sendText(prompt)} />
+                // The welcome screen is the showcase alone (five starters, the first one for a video); a video
+                // dropped anywhere here, or chosen from that card, opens its Light Motion options.
+                <div
+                  className={`hello hello-show ${welcomeDragging ? 'is-dragging' : ''}`}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes('Files')) return;
+                    e.preventDefault();
+                    setWelcomeDragging(true);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) setWelcomeDragging(false);
+                  }}
+                  onDrop={(e) => {
+                    const file = e.dataTransfer.files?.[0] as (File & { path?: string }) | undefined;
+                    setWelcomeDragging(false);
+                    if (!file?.path) return;
+                    e.preventDefault();
+                    void pickDesktopMedia(file.path).then((r) => (r.media ? setWelcomeMedia(r.media) : r.error && setWelcomeError(r.error)));
+                  }}
+                >
+                  {welcomeMedia ? (
+                    <DesktopVideoDropZone
+                      initialMedia={welcomeMedia}
+                      onReset={() => setWelcomeMedia(null)}
+                      onStart={(media, action) => {
+                        setWelcomeMedia(null);
+                        setLmSession({ media, action });
+                      }}
+                    />
+                  ) : (
+                    <WelcomeShowcase
+                      onPick={(prompt) => sendText(prompt)}
+                      dragging={welcomeDragging}
+                      onDropVideo={() => {
+                        setWelcomeError('');
+                        void pickDesktopMedia().then((r) => (r.media ? setWelcomeMedia(r.media) : r.error && setWelcomeError(r.error)));
+                      }}
+                    />
+                  )}
+                  {welcomeError && <p className="error small">{welcomeError}</p>}
                   {status.motionReady === false && <p className="error small">ملاحظة: محرك تصدير الفيديو غير متوفر على هذا الجهاز حالياً.</p>}
                 </div>
               )}

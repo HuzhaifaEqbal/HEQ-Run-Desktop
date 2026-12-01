@@ -44,6 +44,36 @@
 .wl-dotbtn { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: var(--line-bright); cursor: pointer; transition: width 0.25s, background 0.25s; }
 .wl-dotbtn.on { width: 26px; background: var(--wl-accent); }
 .wl-slide:focus-visible { outline: 2px solid var(--fg-strong); outline-offset: 6px; border-radius: 18px; }
+/* The welcome screen is the showcase alone, bigger, in the middle of the chat. */
+.hello.hello-show { width: 100%; max-width: 1080px; min-height: 100%; justify-content: center; gap: 18px; margin: auto; padding: 24px 8px; }
+.hello-show .wl-show { gap: 18px; }
+.hello-show .wl-slide { gap: 24px; }
+.hello-show .wl-title { font-size: 34px; }
+.hello-show .wl-desc { font-size: 17px; }
+.hello-show .wl-kicker { font-size: 13px; }
+.hello-show .wl-go { height: 42px; padding: 0 22px; font-size: 14px; }
+.hello-show .wl-dotbtn { width: 10px; height: 10px; }
+.hello-show .wl-dotbtn.on { width: 32px; }
+/* While a file is dragged over the welcome screen, the whole stage invites the drop. */
+.hello-show.is-dragging { outline: 2px dashed var(--wl-drop, #F472B6); outline-offset: -6px; border-radius: 28px; background: rgba(244, 114, 182, 0.05); }
+
+/* The "drop a video" scene. */
+.wl-drop-art { position: absolute; inset: 0; display: block; color: #F472B6; }
+.wl-drop-tray { position: absolute; left: 22%; right: 22%; bottom: 16%; height: 30%; border: 2px dashed currentColor; border-top: 0; border-radius: 0 0 26px 26px; opacity: 0.75; }
+.wl-drop-clip { position: absolute; left: 50%; top: 8%; width: 76px; height: 76px; margin-left: -38px; display: grid; place-items: center; border-radius: 20px; background: rgba(244, 114, 182, 0.12); border: 1.5px solid currentColor; color: #fff; animation: wl-clip-drop 3.2s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+.wl-drop-ray { position: absolute; bottom: 46%; width: 2px; height: 0; border-radius: 2px; background: linear-gradient(to top, currentColor, transparent); opacity: 0; animation: wl-ray 3.2s ease-out infinite; }
+.wl-drop-ray.r1 { left: 38%; animation-delay: 0.1s; }
+.wl-drop-ray.r2 { left: 50%; }
+.wl-drop-ray.r3 { left: 62%; animation-delay: 0.2s; }
+.wl-drop-spark { position: absolute; width: 10px; height: 10px; border-radius: 3px; background: #FBBF24; opacity: 0; transform: rotate(45deg); animation: wl-spark 3.2s ease-out infinite; }
+.wl-drop-spark.s1 { left: 30%; top: 28%; }
+.wl-drop-spark.s2 { left: 68%; top: 22%; background: #A78BFA; animation-delay: 0.15s; }
+.wl-drop-spark.s3 { left: 56%; top: 34%; background: #34D399; animation-delay: 0.3s; }
+.wl-slide.is-dragging .wl-drop-tray { opacity: 1; border-width: 3px; }
+@keyframes wl-clip-drop { 0% { transform: translateY(-10px); opacity: 0; } 15% { opacity: 1; } 45% { transform: translateY(150%); opacity: 1; } 55% { transform: translateY(150%) scale(0.85); opacity: 0.2; } 100% { transform: translateY(150%) scale(0.85); opacity: 0; } }
+@keyframes wl-ray { 0%, 50% { height: 0; opacity: 0; } 62% { opacity: 0.9; } 85% { height: 38%; opacity: 0; } 100% { height: 38%; opacity: 0; } }
+@keyframes wl-spark { 0%, 55% { opacity: 0; transform: translateY(10px) rotate(45deg) scale(0.4); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px) rotate(45deg) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .wl-drop-art * { animation: none !important; opacity: 1 !important; } }
 @keyframes wl-blink { 50% { opacity: 0; } }
 @keyframes wl-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (max-width: 760px) { .wl-slide { grid-template-columns: 1fr; } .wl-art { order: -1; } }

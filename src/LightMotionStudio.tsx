@@ -132,13 +132,28 @@ const IconFilm = () => (
   </svg>
 );
 
+// Picking or dropping a clip from the welcome screen: the same checks as the drop zone (up to 5 minutes).
+export async function pickDesktopMedia(filePath?: string): Promise<{ media?: PickedMediaInfo; error?: string }> {
+  try {
+    const info: PickedMediaInfo | null = filePath ? await (window as any).heq.lmProbeFile(filePath) : await (window as any).heq.lmPickMedia();
+    if (!info) return {};
+    if (info.durationSeconds > 300.5) return { error: `مدة المقطع (${fmtDur(info.durationSeconds)}) أطول من الحد على الكمبيوتر (5 دقائق).` };
+    return { media: info };
+  } catch {
+    return { error: filePath ? 'تعذر تحليل الملف. تأكد أنه فيديو أو صوت صالح.' : 'تعذر قراءة الملف المختار.' };
+  }
+}
+
 // ---------- 1. First-Screen Video Drop Zone ----------
 export const DesktopVideoDropZone: React.FC<{
   onStart: (media: PickedMediaInfo, action: DesktopDropAction) => void;
-}> = ({ onStart }) => {
+  // A clip already chosen elsewhere (the welcome screen): the zone opens on its options. onReset goes back there.
+  initialMedia?: PickedMediaInfo | null;
+  onReset?: () => void;
+}> = ({ onStart, initialMedia = null, onReset }) => {
   const [dragging, setDragging] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [media, setMedia] = useState<PickedMediaInfo | null>(null);
+  const [media, setMedia] = useState<PickedMediaInfo | null>(initialMedia);
   const [action, setAction] = useState<DesktopDropAction>('lightmotion');
   const [consented, setConsented] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -238,7 +253,7 @@ export const DesktopVideoDropZone: React.FC<{
                 </div>
               </div>
             </div>
-            <button type="button" className="lm-btn-ghost" onClick={() => { setMedia(null); setConsented(false); setError(null); }}>
+            <button type="button" className="lm-btn-ghost" onClick={() => { if (onReset) return onReset(); setMedia(null); setConsented(false); setError(null); }}>
               تغيير المقطع
             </button>
           </div>

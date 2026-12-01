@@ -10,7 +10,26 @@ import './welcome.css';
 
 const LOOP = 240; // frames per scene loop (8 s at 30 fps)
 const FPS = 30;
-const ACCENT: Record<string, string> = { web: '#A78BFA', video: '#FBBF24', terminal: '#34D399', code: '#22D3EE' };
+const ACCENT: Record<string, string> = { drop: '#F472B6', web: '#A78BFA', video: '#FBBF24', terminal: '#34D399', code: '#22D3EE' };
+
+// The "drop a video" scene: a clip falls into a tray, light rays rise from it, and it comes out as Light Motion.
+const DropArt = () => (
+  <span className="wl-drop-art" aria-hidden="true">
+    <span className="wl-drop-tray" />
+    <span className="wl-drop-clip">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="3" />
+        <path d="M10 8.5l5 3.5-5 3.5z" />
+      </svg>
+    </span>
+    <span className="wl-drop-ray r1" />
+    <span className="wl-drop-ray r2" />
+    <span className="wl-drop-ray r3" />
+    <span className="wl-drop-spark s1" />
+    <span className="wl-drop-spark s2" />
+    <span className="wl-drop-spark s3" />
+  </span>
+);
 const ORB = 150; // the engine's scale 1 is a 150 px orb in its 1600x1200 space
 
 const paletteFor = (kind: string) =>
@@ -46,7 +65,7 @@ const Typed: React.FC<{ text: string; delay?: number; speed?: number; className?
   );
 };
 
-export function WelcomeShowcase({ onPick }: { onPick: (prompt: string) => void }) {
+export function WelcomeShowcase({ onPick, onDropVideo, dragging = false }: { onPick: (prompt: string) => void; onDropVideo: () => void; dragging?: boolean }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const card = QUICK_STARTS[index];
@@ -76,6 +95,7 @@ export function WelcomeShowcase({ onPick }: { onPick: (prompt: string) => void }
         c.height = h;
       }
       ctx.clearRect(0, 0, w, h);
+      if (card.kind === 'drop') return; // drawn by DropArt, not the engine
       drawWelcomeScene(ctx, card.kind, frame.current, paletteFor(card.kind));
       const a = getHajeenAnchor(card.kind, frame.current);
       if (orb.current) {
@@ -113,7 +133,12 @@ export function WelcomeShowcase({ onPick }: { onPick: (prompt: string) => void }
       aria-roledescription="عرض متتابع"
       aria-label="ابدأ بمهمة سريعة"
     >
-      <button type="button" className="wl-slide" onClick={() => onPick(card.prompt)} style={{ ['--wl-accent' as string]: ACCENT[card.kind] }}>
+      <button
+        type="button"
+        className={`wl-slide ${card.kind === 'drop' ? 'is-drop' : ''} ${dragging ? 'is-dragging' : ''}`}
+        onClick={() => (card.kind === 'drop' ? onDropVideo() : onPick(card.prompt))}
+        style={{ ['--wl-accent' as string]: ACCENT[card.kind] }}
+      >
         <span className="wl-text" key={card.kind}>
           <span className="wl-kicker" dir="ltr">
             <span className="wl-dot" />
@@ -121,13 +146,17 @@ export function WelcomeShowcase({ onPick }: { onPick: (prompt: string) => void }
           </span>
           <Typed className="wl-title" text={card.title} speed={45} />
           <Typed className="wl-desc" text={card.desc} delay={card.title.length * 45 + 250} speed={24} />
-          <span className="wl-go">ابدأ هذه المهمة</span>
+          <span className="wl-go">{card.kind === 'drop' ? 'اختار فيديو أو صوت' : 'ابدأ هذه المهمة'}</span>
         </span>
         <span className="wl-art" ref={box}>
-          <canvas ref={canvas} className="wl-canvas" aria-hidden="true" />
-          <span className="wl-orb" ref={orb} aria-hidden="true">
-            <CoreOrb mode="idle" size={120} />
-          </span>
+          <canvas ref={canvas} className="wl-canvas" aria-hidden="true" style={card.kind === 'drop' ? { display: 'none' } : undefined} />
+          {card.kind === 'drop' ? (
+            <DropArt />
+          ) : (
+            <span className="wl-orb" ref={orb} aria-hidden="true">
+              <CoreOrb mode="idle" size={120} />
+            </span>
+          )}
         </span>
       </button>
       <div className="wl-dots" role="tablist" aria-label="المهام السريعة">
