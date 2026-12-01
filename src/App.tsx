@@ -1032,7 +1032,8 @@ export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [models, setModels] = useState<Models | null>(null);
-  const [model, setModel] = useState<ModelId>(() => rememberedStr('agent.model', 'auto', ['auto', 'pro', 'hybrid', 'lite'] as const));
+  // One model for everyone: HEQ Auto picks the right depth for each task, so there is nothing to choose.
+  const [model] = useState<ModelId>('auto');
   const [tone, setTone] = useState<TonePreference>(() => rememberedStr('agent.tone', 'auto', ['auto', 'msa', 'dialect'] as const));
   const [theme, setTheme] = useState<ThemeMode>(() => rememberedStr('ui.theme', 'dark', ['dark', 'light'] as const));
   const [page, setPage] = useState<Page>('chat');
@@ -1352,7 +1353,6 @@ export function App() {
     end.current?.scrollIntoView({ behavior: 'smooth' });
   }, [steps, pendingCommand, pendingPublish]);
   useEffect(() => { rememberStr('agent.mode', mode); }, [mode]);
-  useEffect(() => { rememberStr('agent.model', model); }, [model]);
   useEffect(() => { rememberStr('agent.tone', tone); }, [tone]);
   useEffect(() => {
     rememberStr('ui.theme', theme);
@@ -2730,30 +2730,6 @@ export function App() {
                               <span className="muted small">{hint}</span>
                             </span>
                             {mode === id && <Icon d={ICONS.check} size={14} />}
-                          </button>
-                        ))}
-                        <div className="cf3-sep">النموذج</div>
-                        {availableModels.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className={`menu-item cb-mode-item ${item.id === model ? 'active' : ''}`}
-                            onClick={() => {
-                              close();
-                              if (item.available) setModel(item.id);
-                              else setPage('plans');
-                            }}
-                          >
-                            <Icon d={ICONS.spark} size={15} />
-                            <span className="cb-mode-text">
-                              <span>
-                                {item.name}
-                                {item.badge && <span className="model-mini-badge">{item.badge}</span>}
-                                {!item.available && <span className="lock">في HEQ Pro</span>}
-                              </span>
-                              {item.description && <span className="muted small">{item.description}</span>}
-                            </span>
-                            {item.id === model && <Icon d={ICONS.check} size={14} />}
                           </button>
                         ))}
                         <div className="cf3-sep" />
