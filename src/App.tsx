@@ -2212,58 +2212,70 @@ export function App() {
 
                 <div className="menu-divider" />
 
-                <button
-                  className="menu-item menu-item-row"
-                  disabled={busy}
-                  onClick={() => {
-                    close();
-                    newChat();
-                    setPage('chat');
-                  }}
-                >
-                  <Icon d={ICONS.plus} size={14} />
-                  <span>محادثة جديدة</span>
-                </button>
-
-                {page === 'chat' && (
-                  <>
-                    <button
-                      className="menu-item menu-item-row"
-                      onClick={() => {
-                        close();
-                        setShowFiles((v) => !v);
-                      }}
-                    >
-                      <Icon d={ICONS.folder} size={14} />
-                      <span>{showFiles ? 'إخفاء لوحة المشروع' : 'إظهار لوحة المشروع'}</span>
-                    </button>
-                    <button
-                      className="menu-item menu-item-row"
-                      onClick={() => {
-                        close();
-                        setShowInspector((v) => !v);
-                      }}
-                    >
-                      <Icon d={ICONS.panel} size={14} />
-                      <span>{showInspector ? 'إخفاء لوحة المعاينة' : 'إظهار لوحة المعاينة'}</span>
-                    </button>
-                  </>
-                )}
-
-                <div className="menu-divider" />
-
-                <button className="menu-item" onClick={() => (close(), setPage('account'))}>
-                  الحساب والإعدادات والمظهر
-                </button>
-                <button className="menu-item" onClick={() => (close(), setPage('plans'))}>
-                  الخطط والرصيد
-                </button>
-                <button className="menu-item" onClick={() => (close(), void window.heq.switchAccount())}>
-                  تبديل الحساب
-                </button>
-                <button className="menu-item danger" onClick={() => (close(), void window.heq.signOut().then(setStatus))}>
-                  تسجيل الخروج
-                </button>
+                {/* Icons with their names on hover: the chat's tools, then the account's. */}
+                <div className="menu-icon-row">
+                  <button
+                    type="button"
+                    className="menu-icon-btn"
+                    disabled={busy}
+                    title="محادثة جديدة"
+                    aria-label="محادثة جديدة"
+                    onClick={() => {
+                      close();
+                      newChat();
+                      setPage('chat');
+                    }}
+                  >
+                    <Icon d={ICONS.plus} size={18} />
+                  </button>
+                  {page === 'chat' && (
+                    <>
+                      <button
+                        type="button"
+                        className={`menu-icon-btn ${showFiles ? 'on' : ''}`}
+                        title={showFiles ? 'إخفاء لوحة المشروع' : 'إظهار لوحة المشروع'}
+                        aria-label="لوحة المشروع"
+                        aria-pressed={showFiles}
+                        onClick={() => (close(), setShowFiles((v) => !v))}
+                      >
+                        <Icon d={ICONS.folder} size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`menu-icon-btn ${showInspector ? 'on' : ''}`}
+                        title={showInspector ? 'إخفاء لوحة المعاينة' : 'إظهار لوحة المعاينة'}
+                        aria-label="لوحة المعاينة"
+                        aria-pressed={showInspector}
+                        onClick={() => (close(), setShowInspector((v) => !v))}
+                      >
+                        <Icon d={ICONS.panel} size={18} />
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div className="menu-icon-row">
+                  <button type="button" className="menu-icon-btn" title="الخطط والرصيد" aria-label="الخطط والرصيد" onClick={() => (close(), setPage('plans'))}>
+                    <Icon d="M6 3h12l3 6-9 12L3 9zM3 9h18M9 3l3 18M15 3l-3 18" size={18} />
+                  </button>
+                  <button type="button" className="menu-icon-btn" title="الإعدادات" aria-label="الإعدادات" onClick={() => (close(), setPage('account'))}>
+                    <Icon d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    className="menu-icon-btn"
+                    title={theme === 'dark' ? 'المظهر الفاتح' : 'المظهر الداكن'}
+                    aria-label="تبديل المظهر"
+                    onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                  >
+                    <Icon d={theme === 'dark' ? ICONS.sun : ICONS.moon} size={18} />
+                  </button>
+                  <button type="button" className="menu-icon-btn" title="تبديل الحساب" aria-label="تبديل الحساب" onClick={() => (close(), void window.heq.switchAccount())}>
+                    <Icon d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7.5M22 21a7 7 0 0 0-4.5-6.5" size={18} />
+                  </button>
+                  <button type="button" className="menu-icon-btn is-danger" title="تسجيل الخروج" aria-label="تسجيل الخروج" onClick={() => (close(), void window.heq.signOut().then(setStatus))}>
+                    <Icon d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" size={18} />
+                  </button>
+                </div>
               </div>
             )}
           </Menu>

@@ -226,6 +226,9 @@ function createWindow() {
         // HEQ_CAPTURE_SCRIPT clicks through the page first; HEQ_CAPTURE_WAIT gives it time to finish.
         if (process.env.HEQ_CAPTURE_SCRIPT) await win.webContents.executeJavaScript(process.env.HEQ_CAPTURE_SCRIPT).then((result) => result !== undefined && console.log('capture result:', result)).catch((error) => console.log('capture script:', error.message));
         await new Promise((resolve) => setTimeout(resolve, Number(process.env.HEQ_CAPTURE_WAIT) || 0));
+        // Ask for a fresh frame first: a window nobody is looking at may still hold an old one.
+        win.webContents.invalidate();
+        await new Promise((resolve) => setTimeout(resolve, 400));
         fs.writeFileSync(process.env.HEQ_CAPTURE, (await win.webContents.capturePage()).toPNG());
         app.quit();
       }, 4000)
