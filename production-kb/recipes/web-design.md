@@ -30,5 +30,16 @@ The usual failure: every section is a different card style, sizes and radii drif
 - RTL: `dir="rtl"`, logical properties (margin-inline-start), numbers and Latin words left-to-right inside spans.
 - Responsive: grids collapse to 1 column under 720 px; nothing overflows horizontally.
 
-## 4. Check before showing
-Open it with `preview_site` (a static page needs no server), then look: are all cards the same? one accent? consistent spacing? Fix, then present. Do not start servers or new work after the final summary.
+## 4. Depth: a finished site, not a sample
+Restraint is about style, never about content. A thin page is the most common failure.
+- A landing page has 7–10 sections (hero, value, services/features, how it works, showcase, proof, pricing/menu when it fits, FAQ, final call to action, footer). Each one has real content written for this business in the user's language. Never lorem ipsum or "Feature 1".
+- Never invent prices, ratings, reviews or contact details: write samples and tell the user to replace them.
+- Write every file completely: no "…" or "rest of the code". Split into `index.html`, `styles.css` and `script.js` (and more pages when asked).
+- Make it work: a mobile menu, smooth anchors, a gentle reveal on scroll, hover and focus states, a FAQ accordion, and form validation with a success message.
+- Images are the user's files or drawn with CSS/SVG. No broken links, no emoji icons.
+
+## 5. Review before showing
+1. `preview_site` returns a local `url`; open it with `browser_open`.
+2. `browser_console`: fix every error.
+3. `browser_snapshot` and `browser_scroll` through the whole page. Are all cards the same? Is there one accent? Is spacing consistent? Look for overflow, clipped text, broken images and dead links. Does it hold on a narrow screen?
+4. Fix, look again, then present: what was built, what to replace, and one or two next ideas. Do not start servers or new work after the final summary.

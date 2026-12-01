@@ -643,6 +643,16 @@ function renderWith(project, { spec }, onProgress, stage, port, watermark) {
   });
 }
 
+// One local server for the sites the agent builds, kept for the open project (127.0.0.1 only, project files only).
+let siteServer = null;
+async function siteUrl(project, relative) {
+  if (!siteServer || siteServer.project !== project) {
+    siteServer?.close();
+    siteServer = { project, ...(await serveProject(project)) };
+  }
+  return `http://127.0.0.1:${siteServer.port}/${relative.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 async function runTool(project, name, args, { onProgress = () => undefined, notify = () => undefined, onStage = () => undefined, onOutput = () => undefined, signal = null } = {}) {
   let last = '';
   const stage = (text) => text !== last && onStage((last = text));
@@ -767,7 +777,9 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
   if (name === 'preview_site') {
     const target = inside(project, args.path);
     if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`تعذر العثور على الصفحة ${args.path}.`, 'missing page');
-    return { site: path.relative(project, target).split(path.sep).join('/') };
+    const site = path.relative(project, target).split(path.sep).join('/');
+    // The same page on a local address, so the agent can open it in the built-in browser, look at it and read its errors.
+    return { site, url: await siteUrl(project, site), next: 'Open url with browser_open to look at the page and read its console before you call it done.' };
   }
   if (name === 'import_files') {
     stage('جارٍ استيراد الملفات إلى مجلد المشروع');
