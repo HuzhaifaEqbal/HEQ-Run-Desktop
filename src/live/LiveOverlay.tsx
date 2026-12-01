@@ -7,11 +7,12 @@ import './live.css';
 // the app), his words written under him. It runs the Gemini Live session: the user's voice streams in, his voice
 // streams out, the user can interrupt him at any moment, and any work is handed to the agent in the main window.
 
-type AgentUpdate = { running: boolean; task: string; recent: string[]; final: string };
+type AgentUpdate = { running: boolean; runId?: number; task: string; recent: string[]; final: string; error?: string; failed?: string[] };
 
 const SYSTEM = `أنت هجين، مساعد HEQ Run على كمبيوتر المستخدم، في مكالمة صوتية مباشرة معه.
 - تحدّث بالعربية بلهجة المستخدم، بجمل قصيرة ودودة، كأنك صديق يساعده.
-- عندما يطلب عملاً (موقع، فيديو، كود، ملفات، أي مهمة على جهازه): لا تنفّذه بنفسك ولا تخترع نتيجته. استدعِ give_task بالمهمة كاملة وواضحة بكلمات المستخدم نفسها وبلغته، ثم قل جملة قصيرة أنك بدأت، وأكمل الحديث معه.
+- عندما يطلب عملاً (موقع، فيديو، كود، ملفات، فتح تطبيق، كتابة، إيميل، أي مهمة على جهازه): لا تنفّذه بنفسك ولا تخترع نتيجته. استدعِ give_task بالمهمة كاملة وواضحة بكلمات المستخدم نفسها وبلغته، ثم قل جملة قصيرة أنك بدأت، وأكمل الحديث معه.
+- قاعدة الصدق: لا تقل أبداً إن شيئاً تمّ (فُتح، كُتب، حُفظ، أُرسل، ردّ أحد) قبل أن تصلك رسالة [تحديث من هجين] تقول ذلك صراحة. إذا قال التحديث إن خطأ حصل أو إن خطوة فشلت، قل للمستخدم بصراحة إنها لم تتم ولماذا، واسأله إذا يحاول مرة ثانية. لا تخمّن ولا تجمّل النتيجة.
 - إذا طلب إيقاف العمل الجاري، استدعِ stop_task.
 - الرسائل التي تبدأ بـ [تحديث من هجين] هي تقدّم العمل: لخّصها للمستخدم بجملة واحدة طبيعية، ولا تقرأها حرفياً.
 - إذا قاطعك المستخدم، توقّف واسمعه. لا تكرّر الكلام.
@@ -137,6 +138,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
     let alive = true;
     let agent: AgentUpdate | null = null;
     let handedOff = false;
+    let handoffRunId = 0; // the agent's run number when the task was handed over; a higher one finishing is ours
     let lastProgressAt = 0;
     let lastProgress = '';
 
@@ -203,9 +205,15 @@ export function LiveOverlay({ voice }: { voice: string }) {
       const was = agent;
       agent = u;
       if (!handedOff) return;
-      if (was?.running && !u.running) {
+      // The run started for this task has finished (even if it failed at once, before any "running" update).
+      if (!u.running && ((u.runId ?? 0) > handoffRunId || was?.running)) {
         handedOff = false;
-        tell(`[تحديث من هجين] انتهى العمل. هذه خلاصته: ${u.final.slice(0, 1200)}`);
+        const problems = [u.error ? `توقف العمل بخطأ: ${u.error}` : '', u.failed?.length ? `خطوات فشلت: ${u.failed.join('، ')}` : ''].filter(Boolean).join('. ');
+        tell(
+          problems
+            ? `[تحديث من هجين] انتهى العمل لكن ما اكتمل. ${problems}. آخر ما كتبه هجين: ${u.final.slice(0, 600) || 'لا شيء'}. قل للمستخدم بصراحة ما الذي لم يتم.`
+            : `[تحديث من هجين] انتهى العمل بنجاح. خلاصته كما كتبها هجين: ${u.final.slice(0, 1200)}`
+        );
         return;
       }
       const latest = u.recent[u.recent.length - 1] || '';
@@ -357,18 +365,22 @@ export function LiveOverlay({ voice }: { voice: string }) {
         for (const call of msg.toolCall?.functionCalls || []) {
           if (call.name === 'give_task' && call.args?.task) {
             handedOff = true;
+            handoffRunId = agent?.runId ?? 0;
             lastProgressAt = Date.now();
             window.heq.liveTask?.(String(call.args.task));
           } else if (call.name === 'stop_task') {
             handedOff = false;
             window.heq.liveStopAgent?.();
           }
-          let result = call.name === 'give_task' ? 'استلم هجين المهمة وبدأ العمل' : 'تم الإيقاف';
+          let result =
+            call.name === 'give_task'
+              ? 'بدأ هجين العمل ولم ينتهِ بعد. قل فقط إنك بدأت، ولا تقل إنه تمّ أو نجح حتى تصلك رسالة [تحديث من هجين] بالنتيجة.'
+              : 'طُلب الإيقاف';
           if (call.name === 'answer_email') {
             const mail = emailRef.current;
             if (mail) {
               void window.heq.decideEmail?.(mail.id, { action: call.args?.send ? 'send' : 'cancel' });
-              result = call.args?.send ? 'جارٍ الإرسال' : 'تم الإلغاء';
+              result = call.args?.send ? 'بدأ الإرسال ولم يتأكد بعد. لا تقل إنه انبعت حتى تصلك رسالة [تحديث من هجين] بذلك.' : 'تم الإلغاء';
             } else result = 'لا يوجد إيميل ينتظر الآن';
           }
           if (call.name === 'answer_permission') {

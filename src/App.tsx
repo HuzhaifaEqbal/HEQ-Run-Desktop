@@ -364,6 +364,16 @@ const LIVE_TOOL_VERBS: Record<string, string> = {
   map_workspace_project: 'يحلّل بنية المشروع ويبني خريطته…',
   render_video: 'يصدّر الفيديو على جهازك…',
   publish_to_heq_link: 'يجهّز المنشور للمراجعة…',
+  open_on_computer: 'يفتح على جهازك…',
+  screen_look: 'يشوف الشاشة…',
+  computer_click: 'يكبس على الشاشة…',
+  computer_type: 'يكتب…',
+  computer_key: 'يضغط على الكيبورد…',
+  computer_scroll: 'يمرّر…',
+  computer_drag: 'يسحب…',
+  email_search: 'يدوّر بإيميلاتك…',
+  email_read: 'يقرأ الإيميل…',
+  email_draft: 'يحضّر الإيميل…',
 };
 
 const DEFAULT_MODELS: ModelOption[] = [
@@ -657,7 +667,126 @@ function requestText(steps: Step[], index: number) {
     .join('\n\n');
 }
 
+// What Hajeen does on the computer and in the mail, told like a person would tell it: a small moving drawing and
+// one Arabic sentence. No tool names, coordinates or raw data.
+const ACTION_TOOLS = new Set(['open_on_computer', 'screen_look', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_drag', 'email_search', 'email_read', 'email_draft']);
+const KEY_NAMES: Record<string, string> = { ctrl: 'Ctrl', control: 'Ctrl', shift: 'Shift', alt: 'Alt', win: 'Win', enter: 'Enter', tab: 'Tab', esc: 'Esc', backspace: '⌫', delete: 'Del', space: 'Space', up: '↑', down: '↓', left: '←', right: '→' };
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+const short = (s: string, n = 46) => (s.length > n ? `${s.slice(0, n)}…` : s);
+function actionInfo(step: ToolStepData): { art: string; text: string; keys?: string[] } {
+  const a = step.args as Record<string, any>;
+  const now = step.state === 'running';
+  switch (step.name) {
+    case 'open_on_computer': {
+      const t = String(a.target || '');
+      const label = a.kind === 'url' ? (() => { try { return new URL(t).hostname.replace(/^www\./, ''); } catch { return t; } })() : a.kind === 'app' ? t : baseName(t);
+      const what = a.kind === 'folder' ? `مجلد ${label}` : label;
+      return { art: 'open', text: `${now ? 'يفتح' : 'فتح'} ${what}` };
+    }
+    case 'screen_look':
+      return { art: 'look', text: now ? 'يشوف الشاشة…' : 'شاف الشاشة' };
+    case 'computer_click':
+      return { art: 'click', text: a.double ? 'كبس مرتين' : a.button === 'right' ? 'كبس كبسة يمين' : now ? 'يكبس…' : 'كبس' };
+    case 'computer_type':
+      return { art: 'type', text: `${now ? 'يكتب' : 'كتب'} «${short(String(a.text || ''))}»` };
+    case 'computer_key':
+      return { art: 'key', text: now ? 'يضغط' : 'ضغط', keys: String(a.keys || '').split('+').map((k) => KEY_NAMES[k.trim().toLowerCase()] || k.trim().toUpperCase()) };
+    case 'computer_scroll':
+      return { art: 'scroll', text: a.direction === 'up' ? 'مرّر لفوق' : 'مرّر لتحت' };
+    case 'computer_drag':
+      return { art: 'drag', text: now ? 'يسحب…' : 'سحب' };
+    case 'email_search':
+      return { art: 'mail', text: now ? 'يدوّر بإيميلاتك…' : 'دوّر بإيميلاتك' };
+    case 'email_read':
+      return { art: 'mail', text: now ? 'يقرأ الإيميل…' : 'قرأ إيميل' };
+    case 'email_draft':
+      return { art: 'mail', text: `${now ? 'يحضّر' : 'حضّر'} إيميل لـ ${short(String(a.to || ''), 30)}` };
+    default:
+      return { art: 'open', text: TOOL_NAMES[step.name] || '' };
+  }
+}
+// Small line drawings that move while the action runs (and rest when it is done).
+function ActionArt({ kind }: { kind: string }) {
+  const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <svg className={`act-art-svg act-${kind}`} width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      {kind === 'look' && (
+        <>
+          <path {...p} d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+          <circle className="act-pupil" {...p} cx="12" cy="12" r="3" />
+        </>
+      )}
+      {kind === 'click' && (
+        <>
+          <path {...p} d="M5 3l6 16 2.2-6.8L20 10z" />
+          <circle className="act-ripple" {...p} cx="5" cy="3" r="2.5" />
+        </>
+      )}
+      {kind === 'type' && (
+        <>
+          <rect {...p} x="2" y="6" width="20" height="12" rx="2" />
+          <path className="act-keys" {...p} d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+        </>
+      )}
+      {kind === 'key' && (
+        <>
+          <rect className="act-cap" {...p} x="4" y="5" width="16" height="13" rx="3" />
+          <path {...p} d="M8 15h8" />
+        </>
+      )}
+      {kind === 'scroll' && (
+        <>
+          <rect {...p} x="7" y="3" width="10" height="18" rx="5" />
+          <path className="act-wheel" {...p} d="M12 7v3" />
+        </>
+      )}
+      {kind === 'drag' && (
+        <>
+          <path {...p} d="M5 12h14M15 8l4 4-4 4" />
+          <circle className="act-dot" {...p} cx="5" cy="12" r="1.5" />
+        </>
+      )}
+      {kind === 'mail' && (
+        <>
+          <rect {...p} x="3" y="5" width="18" height="14" rx="2" />
+          <path className="act-flap" {...p} d="M3 7l9 6 9-6" />
+        </>
+      )}
+      {kind === 'open' && (
+        <>
+          <rect className="act-window" {...p} x="3" y="4" width="18" height="16" rx="2" />
+          <path {...p} d="M3 8h18M6 6h.01M8.5 6h.01" />
+        </>
+      )}
+    </svg>
+  );
+}
+function ActionStep({ step }: { step: ToolStepData }) {
+  const info = actionInfo(step);
+  return (
+    <div className={`act-row is-${step.state}`}>
+      <span className="act-art">{step.state === 'failed' ? <Icon d={ICONS.close} size={14} /> : <ActionArt kind={info.art} />}</span>
+      <span className="act-text" dir="auto">
+        {info.text}
+        {info.keys && (
+          <span className="act-keycaps" dir="ltr">
+            {info.keys.map((k, i) => (
+              <kbd key={i}>{k}</kbd>
+            ))}
+          </span>
+        )}
+      </span>
+      {step.state === 'failed' && step.error && <span className="act-error">{short(step.error, 90)}</span>}
+    </div>
+  );
+}
+
 function ToolStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: ToolStepData; onOpenFile?: (p: string) => void; onOpenTerminal?: () => void; onOpenBrowser?: () => void }) {
+  if (ACTION_TOOLS.has(step.name)) return <ActionStep step={step} />;
+  return <TechStep step={step} onOpenFile={onOpenFile} onOpenTerminal={onOpenTerminal} onOpenBrowser={onOpenBrowser} />;
+}
+
+function TechStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: ToolStepData; onOpenFile?: (p: string) => void; onOpenTerminal?: () => void; onOpenBrowser?: () => void }) {
   const isTerminal = step.name === 'run_command';
   const isBrowser = step.name.startsWith('browser_');
   const hasDiff = Boolean(step.diff?.preview);
@@ -1148,8 +1277,26 @@ export function App() {
     const recent = req.slice(-8).map((s) =>
       s.kind === 'tool' ? `${LIVE_TOOL_VERBS[s.name] || s.name}${s.state === 'done' ? ' ✓' : s.state === 'failed' ? ' ✕' : ' …'}` : 'text' in s ? String(s.text).slice(0, 160) : ''
     );
-    return { running: busy, task: userStep && 'text' in userStep ? String(userStep.text) : '', recent: recent.filter(Boolean), final: texts[texts.length - 1] || '' };
+    // What really happened, for the voice to report honestly: the stop/error, and every step that failed.
+    const stop = [...req].reverse().find((s) => s.kind === 'stop');
+    const failed = req
+      .filter((s) => s.kind === 'tool' && s.state === 'failed')
+      .map((s: any) => `${LIVE_TOOL_VERBS[s.name] || s.name} (${String(s.error || '').slice(0, 140)})`);
+    return {
+      running: busy,
+      runId: runCounter.current,
+      task: userStep && 'text' in userStep ? String(userStep.text) : '',
+      recent: recent.filter(Boolean),
+      final: texts[texts.length - 1] || '',
+      error: stop && 'text' in stop ? String(stop.text) : '',
+      failed,
+    };
   };
+  // Each run of the agent gets a number, so the call knows when the run it started has really finished.
+  const runCounter = useRef(0);
+  useEffect(() => {
+    if (busy) runCounter.current += 1;
+  }, [busy]);
   useEffect(() => {
     if (!window.heq.liveOpen) return;
     if (liveOn) void window.heq.liveOpen(liveVoice);

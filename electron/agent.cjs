@@ -196,7 +196,12 @@ async function runAgent(
 
       history.push(data.content);
       emit({ type: 'usage', usage: data.usage, routed: data.routed || null, limits: data.limits, balance: data.balance });
-      const said = data.content.parts.map((part) => part.text || '').join('').trim();
+      // The model's private thinking (parts marked `thought`) stays in the history, never in the chat.
+      const said = data.content.parts
+        .filter((part) => part.thought !== true)
+        .map((part) => part.text || '')
+        .join('')
+        .trim();
       if (said) emit({ type: 'text', text: said, routed: data.routed || null });
 
       const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
