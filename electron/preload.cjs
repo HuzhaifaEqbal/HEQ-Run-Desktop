@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('heq', {
   liveClose: () => ipcRenderer.invoke('live:close'),
   liveToken: (voice) => ipcRenderer.invoke('live:token', voice),
   liveMinute: () => ipcRenderer.invoke('live:minute'),
+  openPermissions: () => ipcRenderer.invoke('open:permissions'),
+  setOpenAlways: (kind, on) => ipcRenderer.invoke('open:setAlways', kind, on),
   liveTask: (task) => ipcRenderer.send('live:task', task),
   liveStopAgent: () => ipcRenderer.send('live:stopAgent'),
   liveAgentUpdate: (update) => ipcRenderer.send('live:agent', update),

@@ -70,7 +70,8 @@ type PendingCommandRequest = {
   id: string;
   command: string;
   cwd?: string;
-  risk: 'safe' | 'standard' | 'dangerous';
+  risk: 'safe' | 'standard' | 'dangerous' | 'open';
+  open?: { kind: 'file' | 'folder' | 'app' | 'url'; kindName: string; label: string };
 };
 type VideoFrameItem = { second: number; mimeType?: string; data: string };
 type AttachmentItem = {
@@ -212,7 +213,7 @@ declare global {
       ) => Promise<ShareResult>;
       agentPosts: () => Promise<any>;
       confirmPublish: (id: string, decision: { action: 'publish' | 'cancel'; content?: string; publish_at?: string | null }) => Promise<any>;
-      confirmCommand: (id: string, decision: { action: 'allow' | 'deny' }) => Promise<any>;
+      confirmCommand: (id: string, decision: { action: 'allow' | 'always' | 'deny' }) => Promise<any>;
       abort: () => Promise<any>;
       browserOpen?: (url: string) => Promise<{ ok: boolean; url?: string; title?: string; error?: string }>;
       browserShow?: () => Promise<{ open: boolean }>;
@@ -420,6 +421,7 @@ const ICONS = {
   waves: 'M2 12h2M6 8v8M10 5v14M14 8v8M18 10v4M22 12h0',
   paperPlane: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
   bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  sliders: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4',
   map: 'M9 4L3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',
   phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
@@ -2285,7 +2287,32 @@ export function App() {
                 )
               )}
 
-              {pendingCommand && (
+              {pendingCommand?.open && (
+                <div className="glass approval-card">
+                  <div className="approval-head">
+                    <div className="approval-title">
+                      <Icon d={pendingCommand.open.kind === 'folder' ? ICONS.folder : pendingCommand.open.kind === 'url' ? ICONS.globe : pendingCommand.open.kind === 'app' ? ICONS.panel : ICONS.file} size={16} />
+                      <b>هجين بدّه يفتح {pendingCommand.open.kindName} على جهازك</b>
+                    </div>
+                    <span className="risk-badge safe">فتح فقط</span>
+                  </div>
+                  <pre className="approval-cmd" dir="auto">{pendingCommand.open.label}</pre>
+                  <div className="muted small">بيفتحه بس. ما بيعدّل ولا بيحذف ولا بيشغّل أوامر. «اسمح دايماً» بتنطبق على كل {pendingCommand.open.kindName} بعد هيك، وفيك تلغيها من الإعدادات.</div>
+                  <div className="approval-actions">
+                    <button type="button" className="btn-primary compact-primary" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'allow' })}>
+                      اسمح هالمرة
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'always' })}>
+                      اسمح دايماً
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'deny' })}>
+                      لا
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {pendingCommand && !pendingCommand.open && (
                 <div className={`glass approval-card ${pendingCommand.risk === 'dangerous' ? 'danger' : ''}`}>
                   <div className="approval-head">
                     <div className="approval-title">
@@ -2578,10 +2605,21 @@ export function App() {
                   )}
                 </div>
 
-                <div className="composer-field">
+                {/* Hajeen first: his face opens the box (tap to talk live), then the text, then attach, one settings
+                    button (persona, voice typing, mode, model, skills) and send. */}
+                <div className="composer-field cf3">
+                <button
+                  type="button"
+                  className={`cf3-face ${liveOn ? 'is-on' : ''}`}
+                  onClick={() => setLiveOn((v) => !v)}
+                  title={liveOn ? 'إنهاء المكالمة' : `احكِ مع هجين بصوت ${personaById(liveVoice).nameAr}`}
+                  aria-label={liveOn ? 'إنهاء المكالمة' : 'ابدأ مكالمة مع هجين'}
+                >
+                  <PersonaArt id={liveVoice} size={58} still={!liveOn} state={liveOn ? 'listening' : 'idle'} />
+                </button>
                 <textarea
                   value={input}
-                  placeholder={recipe ? `اشرح طلبك وسيعمل هجين وفق مهارة «${recipe.title}»…` : 'اطلب ما تشاء'}
+                  placeholder={recipe ? `اشرح طلبك وسيعمل هجين وفق مهارة «${recipe.title}»…` : liveOn ? 'هجين يسمعك الآن، أو اكتب له هنا' : 'اكتب لهجين، أو اضغط على وجهه لتحكي معه'}
                   rows={1}
                   ref={(el) => {
                     // Grows with the text (one line when empty, so the placeholder sits in the middle of the field).
@@ -2621,56 +2659,56 @@ export function App() {
                   }}
                 />
 
-                {/* One row, two groups: what you add to the message (files, voice, a call with Hajeen) on one side,
-                    how Hajeen works (mode, model) and send on the other. */}
-                <div className="composer-toolbar">
-                  <div className="cb-group">
-                    <button type="button" className="cb-icon" onClick={attachFiles} title="إرفاق صور أو ملفات (أو اسحبها وأفلتها هنا)" aria-label="إرفاق ملفات">
-                      <Icon d={ICONS.attach} size={15} />
-                    </button>
+                <div className="cf3-tools">
+                  {(recording || transcribing) && (
                     <button
                       type="button"
-                      className={`cb-icon ${recording ? 'is-rec' : ''}`}
+                      className="cb-icon is-rec"
                       onClick={() => void toggleVoiceInput()}
                       disabled={transcribing}
-                      title={recording ? 'إيقاف التسجيل الصوتي' : transcribing ? 'جارٍ تحويل الصوت إلى نص…' : 'اكتب بصوتك'}
-                      aria-label="إدخال صوتي"
+                      title={transcribing ? 'جارٍ تحويل الصوت إلى نص…' : 'إيقاف التسجيل الصوتي'}
+                      aria-label="إيقاف التسجيل الصوتي"
                     >
                       <Icon d={ICONS.mic} size={15} />
                     </button>
-                    <span className="cb-sep" aria-hidden="true" />
-                    <div className={`cb-call ${liveOn ? 'is-on' : ''}`}>
-                      <button
-                        type="button"
-                        className="cb-call-main"
-                        onClick={() => setLiveOn((v) => !v)}
-                        title={liveOn ? 'إنهاء المكالمة' : `مكالمة مع هجين بصوت ${personaById(liveVoice).nameAr}`}
-                      >
-                        <span className="cb-face">
-                          <PersonaArt id={liveVoice} size={36}still={!liveOn} state={liveOn ? 'listening' : 'idle'} />
-                        </span>
-                        <span>{liveOn ? 'إنهاء' : 'مكالمة'}</span>
-                      </button>
-                      <button type="button" className="cb-call-pick" onClick={() => setPersonaPickerOpen(true)} title="اختر شخصية هجين وصوته" aria-label="اختر شخصية هجين وصوته">
-                        <Icon d={ICONS.chevron} size={12} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="cb-group">
-                    <Menu
-                      up
-                      className="cb-pill"
-                      title="طريقة عمل هجين"
-                      label={
-                        <span className="cb-pill-label">
-                          <Icon d={mode === 'plan' ? ICONS.map : mode === 'ask' ? ICONS.shield : ICONS.bolt} size={13} />
-                          <span>{mode === 'plan' ? 'تخطيط' : mode === 'ask' ? 'موافقة ذكية' : 'تلقائي'}</span>
-                        </span>
-                      }
-                    >
-                      {(close) =>
-                        (
+                  )}
+                  <button type="button" className="cb-icon" onClick={attachFiles} title="إرفاق صور أو ملفات (أو اسحبها وأفلتها هنا)" aria-label="إرفاق ملفات">
+                    <Icon d={ICONS.attach} size={15} />
+                  </button>
+                  <Menu up hideChevron className="cb-icon cf3-settings" title="الإعدادات: الشخصية، الوضع، النموذج" label={<Icon d={ICONS.sliders} size={15} />}>
+                    {(close) => (
+                      <div className="cf3-menu" dir="rtl">
+                        <button
+                          type="button"
+                          className="menu-item cf3-persona"
+                          onClick={() => {
+                            close();
+                            setPersonaPickerOpen(true);
+                          }}
+                        >
+                          <span className="cf3-mini-face"><PersonaArt id={liveVoice} size={40} still /></span>
+                          <span className="cb-mode-text">
+                            <span>شخصية هجين: {personaById(liveVoice).nameAr}</span>
+                            <span className="muted small">اختر صوته وشكله</span>
+                          </span>
+                          <Icon d={ICONS.chevron} size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="menu-item cb-mode-item"
+                          onClick={() => {
+                            close();
+                            void toggleVoiceInput();
+                          }}
+                        >
+                          <Icon d={ICONS.mic} size={15} />
+                          <span className="cb-mode-text">
+                            <span>اكتب بصوتك</span>
+                            <span className="muted small">تحكي ويتحوّل كلامك لنص في الصندوق</span>
+                          </span>
+                        </button>
+                        <div className="cf3-sep">طريقة العمل</div>
+                        {(
                           [
                             ['auto', 'تلقائي', 'ينفّذ المهمة كاملة وحده', ICONS.bolt],
                             ['ask', 'موافقة ذكية', 'يسألك قبل الخطوات الحساسة', ICONS.shield],
@@ -2693,47 +2731,49 @@ export function App() {
                             </span>
                             {mode === id && <Icon d={ICONS.check} size={14} />}
                           </button>
-                        ))
-                      }
-                    </Menu>
-
-                    <Menu
-                      up
-                      className="cb-pill"
-                      title="النموذج"
-                      label={
-                        <span className="cb-pill-label">
-                          <Icon d={ICONS.spark} size={13} />
-                          <span>{currentModelObj.name}</span>
-                        </span>
-                      }
-                    >
-                      {(close) =>
-                        availableModels.map((item) => (
+                        ))}
+                        <div className="cf3-sep">النموذج</div>
+                        {availableModels.map((item) => (
                           <button
                             key={item.id}
-                            className={`menu-item model ${item.id === model ? 'active' : ''}`}
+                            type="button"
+                            className={`menu-item cb-mode-item ${item.id === model ? 'active' : ''}`}
                             onClick={() => {
                               close();
                               if (item.available) setModel(item.id);
                               else setPage('plans');
                             }}
                           >
-                            <span className="model-name">
-                              <span>{item.name}</span>
-                              {item.badge && <span className="model-mini-badge">{item.badge}</span>}
-                              {!item.available && <span className="lock">في HEQ Pro</span>}
+                            <Icon d={ICONS.spark} size={15} />
+                            <span className="cb-mode-text">
+                              <span>
+                                {item.name}
+                                {item.badge && <span className="model-mini-badge">{item.badge}</span>}
+                                {!item.available && <span className="lock">في HEQ Pro</span>}
+                              </span>
+                              {item.description && <span className="muted small">{item.description}</span>}
                             </span>
-                            {item.description && <span className="muted small">{item.description}</span>}
+                            {item.id === model && <Icon d={ICONS.check} size={14} />}
                           </button>
-                        ))
-                      }
-                    </Menu>
-
-                    <button type="button" className="cb-icon cb-slash" onClick={() => setInput('/')} title="إدراج مهارة (/)" aria-label="إدراج مهارة">
-                      /
-                    </button>
-
+                        ))}
+                        <div className="cf3-sep" />
+                        <button
+                          type="button"
+                          className="menu-item cb-mode-item"
+                          onClick={() => {
+                            close();
+                            setInput('/');
+                          }}
+                        >
+                          <span className="cf3-slash">/</span>
+                          <span className="cb-mode-text">
+                            <span>المهارات</span>
+                            <span className="muted small">اختر مهارة يشتغل هجين وفقها</span>
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </Menu>
                   {busy ? (
                     <button type="button" className="send-icon stop" onClick={() => window.heq.abort?.()} aria-label="إيقاف التنفيذ" title="إيقاف التنفيذ">
                       <Icon d={ICONS.stop} size={15} />
@@ -2750,7 +2790,6 @@ export function App() {
                       <Icon d={ICONS.send} size={17} />
                     </button>
                   )}
-                  </div>
                 </div>
                 </div>
               </div>

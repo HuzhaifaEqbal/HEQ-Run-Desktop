@@ -19,6 +19,42 @@ type HeqUser = {
   heq_link_settings_url?: string;
 };
 
+// What Hajeen may open on this computer without asking. Each kind is asked about in the chat the first time;
+// "always allow" there turns it on here, and it can be turned off here.
+const OPEN_KINDS = [
+  ['file', 'الملفات', 'يفتح الملف بتطبيقه المعتاد'],
+  ['folder', 'المجلدات', 'يفتح المجلد في مستكشف الملفات'],
+  ['app', 'التطبيقات', 'يشغّل تطبيقاً مثبّتاً على جهازك بالاسم'],
+  ['url', 'صفحات الويب', 'يفتح الرابط في متصفحك الافتراضي'],
+] as const;
+function OpenPermissionsRow() {
+  const heq = (window as any).heq;
+  const [always, setAlways] = useState<string[]>([]);
+  useEffect(() => {
+    void heq?.openPermissions?.().then((p: any) => setAlways(Array.isArray(p?.always) ? p.always : [])).catch(() => {});
+  }, []);
+  const toggle = async (kind: string) => {
+    const next = await heq?.setOpenAlways?.(kind, !always.includes(kind)).catch(() => null);
+    if (next?.always) setAlways(next.always);
+  };
+  return (
+    <div className="settings-row open-perms">
+      <div className="settings-row-info">
+        <div className="settings-row-title">ما يفتحه هجين على جهازك بدون أن يسأل</div>
+        <div className="muted small">هجين يفتح فقط، ولا يعدّل ولا يحذف. ما ليس مفعّلاً هنا يسألك عنه في المحادثة كل مرة.</div>
+      </div>
+      <div className="open-perms-list">
+        {OPEN_KINDS.map(([kind, label, hint]) => (
+          <label key={kind} className="open-perm" title={hint}>
+            <input type="checkbox" checked={always.includes(kind)} onChange={() => void toggle(kind)} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export type TonePreference = 'auto' | 'msa' | 'dialect';
 export type DefaultAgentMode = 'plan' | 'ask' | 'auto';
 export type ThemeMode = 'dark' | 'light';
@@ -277,6 +313,8 @@ export function Account({
               ))}
             </div>
           </div>
+
+          <OpenPermissionsRow />
 
           <div className="settings-guarantees">
             <div className="guarantee-chip">

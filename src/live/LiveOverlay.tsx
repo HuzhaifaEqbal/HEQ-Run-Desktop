@@ -17,6 +17,12 @@ const SYSTEM = `أنت هجين، مساعد HEQ Run على كمبيوتر ال�
 - إذا قاطعك المستخدم، توقّف واسمعه. لا تكرّر الكلام.
 - لا تخترع آيات أو أحاديث، ولا تتحدث باسم نبي أو صحابي.`;
 
+// The voice the user chose is a man's or a woman's: Hajeen speaks of himself (or herself) in the matching Arabic form.
+const voiceNote = (p: { nameAr: string; gender: 'm' | 'f'; traitAr: string }) =>
+  p.gender === 'f'
+    ? `- صوتك الآن صوت أنثى (شخصية «${p.nameAr}»: ${p.traitAr}). تحدّثي عن نفسك دائماً بصيغة المؤنث: «أنا جاهزة»، «بدأتُ»، «سأرسلها لكِ»، «فهمتُ عليك». اسمك ما زال هجين.`
+    : `- صوتك الآن صوت ذكر (شخصية «${p.nameAr}»: ${p.traitAr}). تحدّث عن نفسك بصيغة المذكر: «أنا جاهز»، «بدأتُ».`;
+
 const TOOLS = [
   {
     functionDeclarations: [
@@ -160,6 +166,27 @@ export function LiveOverlay({ voice }: { voice: string }) {
     let heardBuf = ''; // everything the user said since Hajeen last spoke
     let modelTurnOpen = false;
     let userTurnOpen = false;
+    // Hajeen's words arrive before his voice; each piece waits until the audio queued before it has played.
+    let captionQueue: { at: number; text: string; reset: boolean }[] = [];
+    const captionTimer = window.setInterval(() => {
+      if (!playCtx || !captionQueue.length) return;
+      const now = playCtx.currentTime;
+      let changed = false;
+      while (captionQueue.length && captionQueue[0].at <= now) {
+        const item = captionQueue.shift()!;
+        if (item.reset) saidBuf = '';
+        saidBuf = join(saidBuf, item.text);
+        changed = true;
+      }
+      if (changed) {
+        setHeard('');
+        setSaid(lastSentence(saidBuf));
+      }
+    }, 60);
+    // While Hajeen speaks, his own voice from the speakers reaches the mic and he would answer himself. The mic
+    // passes only when the user is clearly louder (a real interruption), and freely once he is quiet.
+    let bargeFrames = 0;
+    let bargeIn = false;
 
     // Ends the call on screen with the reason, then closes the floating window (the live button resets with it).
     const finish = (p: Phase, text: string) => {
@@ -225,7 +252,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
             setup: {
               model: tok.model,
               generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
-              systemInstruction: { parts: [{ text: SYSTEM }] },
+              systemInstruction: { parts: [{ text: `${SYSTEM}\n${voiceNote(persona)}` }] },
               tools: TOOLS,
               inputAudioTranscription: {},
               outputAudioTranscription: {},
@@ -248,6 +275,16 @@ export function LiveOverlay({ voice }: { voice: string }) {
             proc.onaudioprocess = (e) => {
               if (mutedRef.current || ws?.readyState !== WebSocket.OPEN) return;
               const f = e.inputBuffer.getChannelData(0);
+              if (!sources.length) {
+                bargeIn = false;
+                bargeFrames = 0;
+              } else if (!bargeIn) {
+                let sum = 0;
+                for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
+                bargeFrames = Math.sqrt(sum / f.length) > 0.05 ? bargeFrames + 1 : 0;
+                if (bargeFrames < 2) return;
+                bargeIn = true;
+              }
               const pcm = new Int16Array(f.length);
               for (let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
               ws.send(JSON.stringify({ realtimeInput: { audio: { data: toB64(new Uint8Array(pcm.buffer)), mimeType: 'audio/pcm;rate=16000' } } }));
@@ -279,6 +316,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
           stopPlayback();
           setPhase('listening');
           saidBuf = '';
+          captionQueue = [];
           modelTurnOpen = false;
           setSaid('');
         }
@@ -292,22 +330,20 @@ export function LiveOverlay({ voice }: { voice: string }) {
           setHeard(lastSentence(heardBuf));
         }
         if (sc.outputTranscription?.text) {
-          if (!modelTurnOpen) {
-            saidBuf = '';
-            modelTurnOpen = true;
-          }
+          const reset = !modelTurnOpen;
+          modelTurnOpen = true;
           userTurnOpen = false;
-          saidBuf = join(saidBuf, sc.outputTranscription.text);
-          setHeard('');
-          setSaid(lastSentence(saidBuf));
+          captionQueue.push({ at: playCtx ? Math.max(nextAt, playCtx.currentTime) : 0, text: sc.outputTranscription.text, reset });
         }
         for (const p of sc.modelTurn?.parts || []) if (p.inlineData?.data) play(p.inlineData.data);
         if (sc.turnComplete) {
           modelTurnOpen = false;
+          // Clear the words a few seconds after his voice finishes (not after the text, which comes earlier).
+          const left = playCtx ? Math.max(0, nextAt - playCtx.currentTime) : 0;
           clear.current = window.setTimeout(() => {
             setSaid('');
             setHeard('');
-          }, 7000);
+          }, left * 1000 + 5000);
         }
       };
       // An error is always followed by close, which carries Google's reason.
@@ -327,6 +363,7 @@ export function LiveOverlay({ voice }: { voice: string }) {
     return () => {
       alive = false;
       window.clearInterval(minuteTimer);
+      window.clearInterval(captionTimer);
       window.clearTimeout(endTimer);
       cancelAnimationFrame(meterRaf);
       offAgent?.();

@@ -743,6 +743,9 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.handle('recipes:folder', () => shell.openPath(userFolder()));
+  // What Hajeen may open without asking ("always allow" per kind), shown and changed in Settings.
+  ipcMain.handle('open:permissions', () => require('./openOnComputer.cjs').readPermissions());
+  ipcMain.handle('open:setAlways', (event, kind, on) => require('./openOnComputer.cjs').setAlways(String(kind), Boolean(on)));
   ipcMain.handle('agent:confirmCommand', async (event, id, decision = {}) => {
     const resolver = pendingCommandConfirmations.get(id);
     if (!resolver) return { ok: false, error: 'انتهت صلاحية طلب الموافقة' };

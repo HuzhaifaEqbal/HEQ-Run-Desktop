@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { api } = require('./session.cjs');
 const { runTool, classifyCommandRisk } = require('./tools.cjs');
 const { KB_DIR } = require('./config.cjs');
+const { describe: describeOpen, openTarget, isAlwaysAllowed, setAlways, KIND_NAMES } = require('./openOnComputer.cjs');
 
 const MAX_STEPS = 45;
 
@@ -37,6 +38,7 @@ const READ_ONLY_TOOLS = new Set([
   'measure_audio',
   'preview_site',
   'search_knowledge',
+  'open_on_computer', // only opens; asks the user first unless they chose "always" for that kind
 ]);
 
 class Stop extends Error {}
@@ -264,6 +266,29 @@ async function runAgent(
                 continue;
               }
             }
+          }
+
+          // Opening a file, folder, app or page on the computer: the user allows it once, always (for that kind), or
+          // refuses, in a card in the chat. Nothing else (no command, no script) runs through this tool.
+          if (call.name === 'open_on_computer') {
+            const kind = String(args.kind || '');
+            const target = describeOpen(project, kind, args.target);
+            if (!isAlwaysAllowed(kind)) {
+              if (typeof confirmCommand !== 'function') throw new Error('الفتح على الجهاز غير متاح حالياً.');
+              emit({ type: 'stage', id, text: 'بانتظار إذنك للفتح' });
+              const decision = await confirmCommand({ id, command: target.label, cwd: '', risk: 'open', open: { kind, kindName: KIND_NAMES[kind], label: target.label } });
+              if (decision?.action === 'always') setAlways(kind, true);
+              else if (decision?.action !== 'allow') {
+                const denied = 'رفض المستخدم الفتح.';
+                emit({ type: 'tool_failed', id, error: denied, detail: 'user_denied' });
+                results.push({ functionResponse: { name: call.name, response: { error: denied } } });
+                continue;
+              }
+            }
+            const opened = await openTarget(target);
+            emit({ type: 'tool_done', id, result: opened });
+            results.push({ functionResponse: { name: call.name, response: { result: opened } } });
+            continue;
           }
 
           const result = await runTool(project, call.name, args, {
