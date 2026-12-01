@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/HuzhaifaEqbal/HEQ-Run-Desktop/releases/latest/download/HEQ-Run-Setup.exe"><b>تنزيل v0.4.4 لويندوز · Download v0.4.4 for Windows</b></a>
   &nbsp;·&nbsp;
-  <a href="https://heqrun.com">الموقع · Website</a><!-- live after the domain move; old: https://heq-run-6hf7.onrender.com -->
+  <a href="https://heqrun.com">الموقع · Website</a>
   &nbsp;·&nbsp;
   <a href="#english">English</a>
 </p>
@@ -52,8 +52,6 @@ HEQ Run تطبيق على الكمبيوتر فيه هجين: بتحكيله ش�
 ### مكالمة حية
 احكي معه بالصوت متل ما بتحكي مع صاحبك. بيطلع بنافذة صغيرة فوق كل التطبيقات، بيسمعك، بتقاطعه بأي وقت، بيعطي الشغل للوكيل وبيخبرك شو صار بصدق. فيه 30 شخصية، لكل وحدة شكلها وصوتها (4 مجانية، والباقي على الخطط المدفوعة)، وبيحكي بصيغة جنس الشخصية.
 
-<p align="center"><img src="docs/live-call.png" width="720" alt="نافذة هجين العائمة أثناء المكالمة الحية"></p>
-
 <p align="center"><img src="docs/personas.png" width="720" alt="اختيار شخصية وصوت هجين"></p>
 
 ### على جهازك
@@ -66,7 +64,7 @@ HEQ Run تطبيق على الكمبيوتر فيه هجين: بتحكيله ش�
 
 ## مواقع جاهزة
 
-على [heqrun.com](https://heqrun.com)<!-- live after the domain move; old: https://heq-run-6hf7.onrender.com --> في مواقع عملها هجين، كل موقع معه الطلب اللي بيعمل مثله. انسخ الطلب والصقه في HEQ Run على جهازك.
+على [heqrun.com](https://heqrun.com) في مواقع عملها هجين، كل موقع معه الطلب اللي بيعمل مثله. انسخ الطلب والصقه في HEQ Run على جهازك.
 
 ## جديد الإصدار v0.4.4
 
@@ -74,7 +72,7 @@ HEQ Run تطبيق على الكمبيوتر فيه هجين: بتحكيله ش�
 - **عمل مباشر على جهازك:** هجين يفتح الملفات والمجلدات والتطبيقات والروابط، ويتحكم بالماوس والكيبورد في أي تطبيق، بإذنك ومع شريط إيقاف على الشاشة.
 - **Gmail:** يبحث ويقرأ بريدك بإذنك، وتظهر الرسائل ككرت فيه تعديل وإرسال؛ ما في أي رسالة بتنرسل بدون كبستك. بريدك يبقى بين جهازك وGoogle.
 - **أذونات واضحة:** تحكم بالأذونات من الإعدادات (الفتح، الماوس والكيبورد، قراءة البريد) ومن النافذة العائمة أثناء المكالمة، وحتى بالصوت.
-- **شكل جديد:** وجه هجين ببداية مربع الرسالة (اكبس للمكالمة)، زر إعدادات واحد، منتقي شخصيات تتصفحه بالسحب، إعدادات بشريط أيقونات جانبي، قائمة حساب بصورتك، ألواح جانبية مسطحة، لوحة مشروع بمحادثاتك وملفاتك، وشاشة بداية ببدايات متحركة تشمل «ارمي فيديو».
+- **شكل جديد:** وجه هجين ببداية مربع الرسالة (اكبس للمكالمة)، زر إعدادات واحد، منتقي شخصيات تتنقّل فيه بالأسهم، إعدادات بشريط أيقونات جانبي، قائمة حساب بصورتك، ألواح جانبية مسطحة، لوحة مشروع بمحادثاتك وملفاتك، وشاشة بداية ببدايات متحركة تشمل «ارمي فيديو».
 - **صوت صادق:** المكالمة ما بتقول إن الشغلة خلصت إلا بعد ما يأكد الوكيل، وأي فشل بيتقال بوضوح.
 
 ## كيفية البدء
@@ -145,7 +143,7 @@ Reads your project, edits code with clear diffs, runs commands and tests, and fi
 
 ### Ready sites
 
-On [heqrun.com](https://heqrun.com)<!-- live after the domain move; old: https://heq-run-6hf7.onrender.com --> there are sites Hajeen made, each with the request that makes one like it. Copy it into HEQ Run on your computer.
+On [heqrun.com](https://heqrun.com) there are sites Hajeen made, each with the request that makes one like it. Copy it into HEQ Run on your computer.
 
 ### What's new in v0.4.4
 
@@ -153,7 +151,7 @@ On [heqrun.com](https://heqrun.com)<!-- live after the domain move; old: https:/
 - **Work on your computer:** Hajeen opens files, folders, apps, and links, and controls the mouse and keyboard in any app, with permission and a stop bar on screen.
 - **Gmail:** search and read your mail with permission; emails appear as a card with edit and send, and nothing is sent without your click. Mail stays between your computer and Google.
 - **Permissions:** manage permissions in Settings (open, mouse and keyboard, read email) and in the floating window during a call, also by voice.
-- **New look:** Hajeen's face starts the message box (tap to call), one settings button, a persona picker you swipe through, settings with an icon sidebar, an account menu with your photo, flat side panels, a project panel with your chats and files, and a welcome screen of moving starters including "drop a video".
+- **New look:** Hajeen's face starts the message box (tap to call), one settings button, a persona picker you browse with arrows, settings with an icon sidebar, an account menu with your photo, flat side panels, a project panel with your chats and files, and a welcome screen of moving starters including "drop a video".
 - **Honest voice:** the call only says something is done after the agent confirms it; failures are said plainly.
 
 ### Getting started
