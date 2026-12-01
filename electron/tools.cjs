@@ -643,6 +643,74 @@ function renderWith(project, { spec }, onProgress, stage, port, watermark) {
   });
 }
 
+// HEQ's builder model (server/builder.js) writes websites; this side sends it the brief or Hajeen's findings and the
+// current files, then writes what comes back straight into the project (whole files, or exact edits).
+const BUILDER_ERRORS = {
+  builder_paid: 'المساعد البنّاء للخطط المدفوعة (الخطة المجانية إلها تجربة صغيرة باليوم وخلصت). كمّل البناء بنفسك.',
+  builder_off: 'المساعد البنّاء مش متاح حالياً. كمّل البناء بنفسك.',
+  builder_busy: 'المساعد البنّاء مضغوط هلق. جرّب بعد شوي أو كمّل بنفسك.',
+  builder_key: 'المساعد البنّاء مش متاح حالياً. كمّل البناء بنفسك.',
+  builder_too_long: 'طلع الموقع أكبر من رد واحد. اطلب أقل صفحات أو قسّم الطلب.',
+  builder_refused: 'المساعد البنّاء رفض هالطلب.',
+  credits_exhausted: 'خلص الرصيد.',
+};
+async function runBuilder(project, name, args, stage, signal) {
+  const folder = String(args.folder || 'site').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'site';
+  inside(project, folder); // the folder must be inside the project
+  const body = { mode: name === 'builder_fix' ? 'fix' : 'build', folder, brief: args.brief || '', feedback: args.findings || '' };
+  if (body.mode === 'fix') {
+    // the builder sees the site's current text files (not images or fonts)
+    const root = inside(project, folder);
+    const files = [];
+    const walk = (dir) => {
+      for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(html?|css|js|mjs|json|md|svg|txt)$/i.test(entry.name) && fs.statSync(full).size < 400_000)
+          files.push({ path: path.relative(project, full).split(path.sep).join('/'), content: fs.readFileSync(full, 'utf8') });
+      }
+    };
+    walk(root);
+    body.files = files;
+  }
+  stage(body.mode === 'build' ? 'المساعد البنّاء عم يصمم ويكتب الموقع' : 'المساعد البنّاء عم يصلّح اللي لقاه هجين');
+  const response = await api('/api/builder/run', { method: 'POST', body: JSON.stringify(body), signal });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw plain(BUILDER_ERRORS[data?.error] || 'تعذّر الوصول للمساعد البنّاء. كمّل البناء بنفسك.', data?.error || 'builder failed');
+  stage('جارٍ حفظ ملفات الموقع');
+  const written = [];
+  for (const file of data.files || []) {
+    const target = inside(project, file.path);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.content, 'utf8');
+    written.push({ path: file.path, bytes: Buffer.byteLength(file.content) });
+  }
+  const edited = [];
+  const failedEdits = [];
+  for (const edit of data.edits || []) {
+    try {
+      const target = inside(project, edit.path);
+      const text = fs.readFileSync(target, 'utf8');
+      const at = text.indexOf(edit.find);
+      if (at < 0 || text.indexOf(edit.find, at + edit.find.length) >= 0) throw new Error('not exactly once');
+      fs.writeFileSync(target, text.slice(0, at) + edit.replace + text.slice(at + edit.find.length), 'utf8');
+      edited.push(edit.path);
+    } catch {
+      failedEdits.push(edit.path);
+    }
+  }
+  const index = written.find((f) => /index\.html?$/i.test(f.path))?.path || `${folder}/index.html`;
+  return {
+    summary: data.summary,
+    files_written: written,
+    files_edited: [...new Set(edited)],
+    ...(failedEdits.length ? { edits_not_applied: failedEdits, note_on_edits: 'Some edits did not match the file exactly; check those parts and send them again with builder_fix.' } : {}),
+    notes: data.notes,
+    credits: data.usage?.credits,
+    next: `Open ${index} with preview_site, then browser_open its url; read the console and walk through every section before showing the user.`,
+  };
+}
+
 // One local server for the sites the agent builds, kept for the open project (127.0.0.1 only, project files only).
 let siteServer = null;
 async function siteUrl(project, relative) {
@@ -774,6 +842,7 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     return require('./browser.cjs').browserConsole();
   }
 
+  if (name === 'builder_build' || name === 'builder_fix') return runBuilder(project, name, args, stage, signal);
   if (name === 'preview_site') {
     const target = inside(project, args.path);
     if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`تعذر العثور على الصفحة ${args.path}.`, 'missing page');

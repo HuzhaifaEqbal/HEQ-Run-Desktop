@@ -52,7 +52,8 @@ async function step(history, model, session, tone, signal) {
   const response = await api('/api/agent/turn', {
     method: 'POST',
     signal,
-    body: JSON.stringify({ contents: history, model, session, tone }),
+    // What this build supports, so the server offers only tools and wording it can handle.
+    body: JSON.stringify({ contents: history, model, session, tone, features: ['grid1000', 'builder'] }),
   }).catch((err) => {
     if (err?.name === 'AbortError') throw new Stop(STOPS.aborted);
     return null;
