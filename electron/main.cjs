@@ -29,11 +29,14 @@ let history = [];
 let session = randomUUID();
 const pendingPublishConfirmations = new Map();
 const pendingCommandConfirmations = new Map();
+const pendingEmails = new Map();
 let activeAbortController = null;
 let activeTerminalController = null;
 const clearPendingPublishes = () => {
   for (const [, resolve] of pendingPublishConfirmations) resolve({ action: 'cancel' });
   pendingPublishConfirmations.clear();
+  for (const [, resolve] of pendingEmails) resolve({ action: 'cancel' });
+  pendingEmails.clear();
   for (const [, resolve] of pendingCommandConfirmations) resolve({ action: 'deny' });
   pendingCommandConfirmations.clear();
   if (activeAbortController) {
@@ -794,9 +797,24 @@ app.whenReady().then(() => {
     return { ok: true };
   });
 
+  // Gmail: connect (Google's sign-in in the browser), status and disconnect, from Settings.
+  ipcMain.handle('gmail:status', () => require('./gmail.cjs').status());
+  ipcMain.handle('gmail:connect', () => require('./gmail.cjs').connect().catch((e) => ({ connected: false, error: e?.message || 'تعذّر ربط Gmail' })));
+  ipcMain.handle('gmail:disconnect', () => require('./gmail.cjs').disconnect());
+  // The user's answer on an email card: send (possibly edited) or cancel.
+  ipcMain.handle('email:decide', async (event, id, decision = {}) => {
+    const resolver = pendingEmails.get(id);
+    if (!resolver) return { ok: false, error: 'انتهت صلاحية هذا الإيميل' };
+    pendingEmails.delete(id);
+    await resolver(decision);
+    return { ok: true };
+  });
+
   ipcMain.handle('agent:abort', async () => {
     for (const [, resolve] of pendingCommandConfirmations) resolve({ action: 'deny' });
     pendingCommandConfirmations.clear();
+    for (const [, resolve] of pendingEmails) resolve({ action: 'cancel' });
+    pendingEmails.clear();
     if (activeAbortController) {
       try { activeAbortController.abort(); } catch {}
       activeAbortController = null;
@@ -857,6 +875,33 @@ app.whenReady().then(() => {
           if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:confirm', req);
         });
 
+      // An email Hajeen drafted: a card in the chat (and on the floating window during a call) where the user
+      // edits it or sends it. It is sent only from that card.
+      const confirmEmail = (draft) =>
+        new Promise((resolve) => {
+          pendingEmails.set(draft.id, async (decision) => {
+            let outcome;
+            if (decision?.action === 'send') {
+              const final = {
+                to: String(decision.to ?? draft.to),
+                cc: String(decision.cc ?? draft.cc),
+                subject: String(decision.subject ?? draft.subject),
+                body: String(decision.body ?? draft.body),
+                reply_to_id: draft.reply_to_id,
+              };
+              outcome = await require('./gmail.cjs')
+                .send(final)
+                .then((r) => ({ ...r, edited: final.body !== draft.body || final.subject !== draft.subject || final.to !== draft.to }))
+                .catch((e) => ({ sent: false, error: e?.message || 'تعذّر الإرسال' }));
+            } else outcome = { sent: false, cancelled: true, message: 'ألغى المستخدم الإيميل.' };
+            send('agent:event', { type: 'email_result', id: draft.id, result: outcome });
+            if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:emailDone', { id: draft.id, result: outcome });
+            resolve(outcome);
+          });
+          send('agent:event', { type: 'confirm_email', draft });
+          if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:email', draft);
+        });
+
       const allowedModels = new Set(['auto', 'pro', 'hybrid', 'lite', 'ultra']);
       const allowedModes = new Set(['plan', 'ask', 'auto']);
       const allowedTones = new Set(['auto', 'msa', 'dialect']);
@@ -870,6 +915,7 @@ app.whenReady().then(() => {
         skills: listRecipes(),
         confirmPublish,
         confirmCommand,
+        confirmEmail,
         onControl: showControlBar,
         signal: controller.signal,
       };

@@ -66,12 +66,68 @@ type PendingPublishDraft = {
   video_path?: string | null;
   source_url?: string | null;
 };
+type EmailDraft = { id: string; from: string; to: string; cc: string; subject: string; body: string; reply_to_id?: string };
+
+// An email Hajeen prepared: read it, edit it (pencil) or send it (paper plane). Nothing is sent from anywhere else.
+function EmailCard({ draft }: { draft: EmailDraft }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ to: draft.to, cc: draft.cc, subject: draft.subject, body: draft.body });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((v) => ({ ...v, [k]: e.target.value }));
+  const decide = async (action: 'send' | 'cancel') => {
+    setBusy(true);
+    await window.heq.decideEmail?.(draft.id, action === 'send' ? { action, ...f } : { action });
+  };
+  return (
+    <div className="mail-card" role="group" aria-label="إيميل جاهز للإرسال">
+      <div className="mail-head">
+        <span className="ask-icon" aria-hidden="true">
+          <Icon d="M4 6h16v12H4zM4 7l8 6 8-6" size={18} />
+        </span>
+        <div className="mail-head-text">
+          <b>{draft.reply_to_id ? 'ردّ جاهز للإرسال' : 'إيميل جاهز للإرسال'}</b>
+          {draft.from && <span dir="ltr">{draft.from}</span>}
+        </div>
+        <div className="ask-actions">
+          <button type="button" className={`ask-btn ${editing ? 'is-on' : ''}`} onClick={() => setEditing((e) => !e)} disabled={busy} title={editing ? 'خلصت تعديل' : 'تعديل'} aria-label="تعديل">
+            <Icon d={editing ? 'M5 12l5 5L19 7' : 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z'} size={16} />
+          </button>
+          <button type="button" className="ask-btn is-yes" onClick={() => void decide('send')} disabled={busy || !f.to.trim()} title="إرسال" aria-label="إرسال">
+            <Icon d="M22 2L11 13M22 2l-7 20-4-9-9-4z" size={16} />
+          </button>
+          <button type="button" className="ask-btn is-no" onClick={() => void decide('cancel')} disabled={busy} title="إلغاء" aria-label="إلغاء">
+            <Icon d="M6 6l12 12M18 6L6 18" size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="mail-fields">
+        <label className="mail-row">
+          <span>إلى</span>
+          {editing ? <input value={f.to} onChange={set('to')} dir="ltr" /> : <em dir="ltr">{f.to}</em>}
+        </label>
+        {(editing || f.cc) && (
+          <label className="mail-row">
+            <span>نسخة</span>
+            {editing ? <input value={f.cc} onChange={set('cc')} dir="ltr" placeholder="اختياري" /> : <em dir="ltr">{f.cc}</em>}
+          </label>
+        )}
+        <label className="mail-row">
+          <span>الموضوع</span>
+          {editing ? <input value={f.subject} onChange={set('subject')} dir="auto" /> : <em dir="auto">{f.subject}</em>}
+        </label>
+      </div>
+      {editing ? <textarea className="mail-body" value={f.body} onChange={set('body')} dir="auto" rows={8} /> : <div className="mail-body" dir="auto">{f.body}</div>}
+      {busy && <div className="mail-sending">جارٍ الإرسال…</div>}
+    </div>
+  );
+}
+
 type PendingCommandRequest = {
   id: string;
   command: string;
   cwd?: string;
-  risk: 'safe' | 'standard' | 'dangerous' | 'open' | 'control';
-  open?: { kind: 'file' | 'folder' | 'app' | 'url' | 'control'; kindName: string; label: string };
+  risk: 'safe' | 'standard' | 'dangerous' | 'open' | 'control' | 'email';
+  open?: { kind: 'file' | 'folder' | 'app' | 'url' | 'control' | 'email'; kindName: string; label: string };
 };
 type VideoFrameItem = { second: number; mimeType?: string; data: string };
 type AttachmentItem = {
@@ -198,7 +254,7 @@ declare global {
       liveStopAgent?: () => void;
       liveAgentUpdate?: (update: { running: boolean; task: string; recent: string[]; final: string }) => void;
       liveShowApp?: () => void;
-      onLive?: (channel: 'live:task' | 'live:stopAgent' | 'live:agent' | 'live:closed' | 'live:confirm' | 'live:confirmDone', callback: (data: any) => void) => () => void;
+      onLive?: (channel: 'live:task' | 'live:stopAgent' | 'live:agent' | 'live:closed' | 'live:confirm' | 'live:confirmDone' | 'live:email' | 'live:emailDone', callback: (data: any) => void) => () => void;
       live?: (payload: {
         event: 'utterance' | 'agent_done' | 'agent_progress';
         utterance?: string;
@@ -214,6 +270,10 @@ declare global {
       agentPosts: () => Promise<any>;
       confirmPublish: (id: string, decision: { action: 'publish' | 'cancel'; content?: string; publish_at?: string | null }) => Promise<any>;
       confirmCommand: (id: string, decision: { action: 'allow' | 'always' | 'deny' }) => Promise<any>;
+      decideEmail?: (id: string, decision: { action: 'send' | 'cancel'; to?: string; cc?: string; subject?: string; body?: string }) => Promise<any>;
+      gmailStatus?: () => Promise<{ connected: boolean; email?: string }>;
+      gmailConnect?: () => Promise<{ connected: boolean; email?: string; error?: string }>;
+      gmailDisconnect?: () => Promise<{ connected: boolean }>;
       abort: () => Promise<any>;
       browserOpen?: (url: string) => Promise<{ ok: boolean; url?: string; title?: string; error?: string }>;
       browserShow?: () => Promise<{ open: boolean }>;
@@ -1136,6 +1196,7 @@ export function App() {
   const [publishBusy, setPublishBusy] = useState(false);
   const [publishError, setPublishError] = useState('');
   const [pendingCommand, setPendingCommand] = useState<PendingCommandRequest | null>(null);
+  const [pendingEmail, setPendingEmail] = useState<EmailDraft | null>(null);
   const [pendingAuthCode, setPendingAuthCode] = useState('');
   const [authNotice, setAuthNotice] = useState('');
   const end = useRef<HTMLDivElement>(null);
@@ -1299,6 +1360,8 @@ export function App() {
       if (event.type === 'confirm_command' && event.request) {
         setPendingCommand(event.request);
       }
+      if (event.type === 'confirm_email' && event.draft) setPendingEmail(event.draft);
+      if (event.type === 'email_result') setPendingEmail((d) => (d?.id === event.id ? null : d));
       if (event.type === 'command_resolved') {
         setPendingCommand(null);
       }
@@ -2287,13 +2350,18 @@ export function App() {
                 )
               )}
 
+              {pendingEmail && <EmailCard key={pendingEmail.id} draft={pendingEmail} />}
+
               {pendingCommand && (() => {
                 const p = pendingCommand;
-                const isOpen = Boolean(p.open) && p.open!.kind !== 'control';
                 const isControl = p.open?.kind === 'control';
+                const isEmail = p.open?.kind === 'email';
+                const isOpen = Boolean(p.open) && !isControl && !isEmail;
                 const danger = p.risk === 'dangerous';
                 const title = isControl
                   ? 'هجين بدّه يتحكم بالماوس والكيبورد'
+                  : isEmail
+                    ? 'هجين بدّه يقرأ إيميلاتك'
                   : isOpen
                     ? `هجين بدّه يفتح ${p.open!.kindName}`
                     : danger
@@ -2301,12 +2369,14 @@ export function App() {
                       : 'هجين بدّه يشغّل أمر على جهازك';
                 const hint = isControl
                   ? 'بيشوف الشاشة وبيكبس وبيكتب لهالمهمة. بتوقفه بأي لحظة من شريط «إيقاف» فوق الشاشة.'
+                  : isEmail
+                    ? 'بيقرأ بس لهالمهمة. وأي إيميل بدّه يبعته بيطلعلك تراجعه قبل.'
                   : isOpen
                     ? 'بيفتح بس، ما بيعدّل ولا بيحذف.'
                     : danger
                       ? 'تأكد منه منيح قبل ما تسمح.'
                       : 'بيشتغل داخل مجلد المشروع.';
-                const icon = isControl ? ICONS.target : p.open?.kind === 'folder' ? ICONS.folder : p.open?.kind === 'url' ? ICONS.globe : p.open?.kind === 'app' ? ICONS.panel : p.open ? ICONS.file : ICONS.terminal;
+                const icon = isControl ? ICONS.target : isEmail ? 'M4 6h16v12H4zM4 7l8 6 8-6' : p.open?.kind === 'folder' ? ICONS.folder : p.open?.kind === 'url' ? ICONS.globe : p.open?.kind === 'app' ? ICONS.panel : p.open ? ICONS.file : ICONS.terminal;
                 const answer = (action: 'allow' | 'always' | 'deny') => window.heq.confirmCommand(p.id, { action });
                 return (
                   <div className={`ask-card ${danger ? 'is-danger' : ''}`} role="group" aria-label={title}>
@@ -2325,7 +2395,7 @@ export function App() {
                         <Icon d={ICONS.check} size={17} />
                       </button>
                       {p.open && (
-                        <button type="button" className="ask-btn" onClick={() => answer('always')} title={isControl ? 'اسمح دايماً بالتحكم' : 'اسمح دايماً بفتح أي شي'} aria-label="اسمح دايماً">
+                        <button type="button" className="ask-btn" onClick={() => answer('always')} title={isControl ? 'اسمح دايماً بالتحكم' : isEmail ? 'اسمح دايماً بقراءة الإيميل' : 'اسمح دايماً بفتح أي شي'} aria-label="اسمح دايماً">
                           <Icon d="M2 12l5 5L17 7M9 15l2 2L22 6" size={17} />
                         </button>
                       )}

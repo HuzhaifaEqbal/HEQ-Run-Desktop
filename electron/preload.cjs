@@ -47,13 +47,17 @@ contextBridge.exposeInMainWorld('heq', {
   liveToken: (voice) => ipcRenderer.invoke('live:token', voice),
   liveMinute: () => ipcRenderer.invoke('live:minute'),
   openPermissions: () => ipcRenderer.invoke('open:permissions'),
+  gmailStatus: () => ipcRenderer.invoke('gmail:status'),
+  gmailConnect: () => ipcRenderer.invoke('gmail:connect'),
+  gmailDisconnect: () => ipcRenderer.invoke('gmail:disconnect'),
+  decideEmail: (id, decision) => ipcRenderer.invoke('email:decide', id, decision),
   setOpenAlways: (kind, on) => ipcRenderer.invoke('open:setAlways', kind, on),
   liveTask: (task) => ipcRenderer.send('live:task', task),
   liveStopAgent: () => ipcRenderer.send('live:stopAgent'),
   liveAgentUpdate: (update) => ipcRenderer.send('live:agent', update),
   liveShowApp: () => ipcRenderer.send('live:showApp'),
   onLive: (channel, callback) => {
-    if (!['live:task', 'live:stopAgent', 'live:agent', 'live:closed', 'live:confirm', 'live:confirmDone'].includes(channel)) return () => {};
+    if (!['live:task', 'live:stopAgent', 'live:agent', 'live:closed', 'live:confirm', 'live:confirmDone', 'live:email', 'live:emailDone'].includes(channel)) return () => {};
     const wrapped = (_event, data) => callback(data);
     ipcRenderer.on(channel, wrapped);
     return () => ipcRenderer.removeListener(channel, wrapped);

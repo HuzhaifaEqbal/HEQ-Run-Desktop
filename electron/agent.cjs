@@ -6,6 +6,7 @@ const { runTool, classifyCommandRisk } = require('./tools.cjs');
 const { KB_DIR } = require('./config.cjs');
 const { describe: describeOpen, openTarget, isAlwaysAllowed, setAlways, KIND_NAMES } = require('./openOnComputer.cjs');
 const { CONTROL_TOOLS, runControl } = require('./computer.cjs');
+const gmail = require('./gmail.cjs');
 
 const MAX_STEPS = 45;
 
@@ -41,6 +42,8 @@ const READ_ONLY_TOOLS = new Set([
   'search_knowledge',
   'open_on_computer', // only opens; asks the user first unless they chose "always" for that kind
   'screen_look', // only looks; still needs the user's permission to see the screen
+  'email_search', // only reads; needs the user's permission to read their mail
+  'email_read',
 ]);
 
 class Stop extends Error {}
@@ -107,11 +110,14 @@ async function runAgent(
   history,
   text,
   project,
-  { model = 'auto', session, mode = 'ask', tone = 'auto', recipe = null, attachments = [], skills = [], confirmPublish = null, confirmCommand = null, onControl = null, signal = null },
+  { model = 'auto', session, mode = 'ask', tone = 'auto', recipe = null, attachments = [], skills = [], confirmPublish = null, confirmCommand = null, confirmEmail = null, onControl = null, signal = null },
   emit
 ) {
   // Seeing the screen and using the mouse and keyboard: allowed once for this request, or always (Settings).
   let controlAllowed = false;
+  // Reading the user's Gmail: allowed once for this request, or always. Sending is never covered by this:
+  // every email goes through a card the user approves.
+  let emailAllowed = false;
   const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
   if (Array.isArray(attachments) && attachments.length) {
     for (const att of attachments.slice(0, 6)) {
@@ -293,6 +299,49 @@ async function runAgent(
             const opened = await openTarget(target);
             emit({ type: 'tool_done', id, result: opened });
             results.push({ functionResponse: { name: call.name, response: { result: opened } } });
+            continue;
+          }
+
+          if (call.name === 'email_search' || call.name === 'email_read') {
+            if (!emailAllowed && !isAlwaysAllowed('email')) {
+              if (typeof confirmCommand !== 'function') throw new Error('الإيميل غير متاح حالياً.');
+              emit({ type: 'stage', id, text: 'بانتظار إذنك لقراءة الإيميل' });
+              const decision = await confirmCommand({ id, command: 'قراءة الإيميل', cwd: '', risk: 'email', open: { kind: 'email', kindName: 'إيميلاتك', label: gmail.status().email || 'Gmail' } });
+              if (decision?.action === 'always') setAlways('email', true);
+              else if (decision?.action !== 'allow') {
+                const denied = 'رفض المستخدم قراءة إيميلاته.';
+                emit({ type: 'tool_failed', id, error: denied, detail: 'user_denied' });
+                results.push({ functionResponse: { name: call.name, response: { error: denied } } });
+                continue;
+              }
+            }
+            emailAllowed = true;
+            const found = call.name === 'email_search' ? await gmail.search(args.query, args.max) : await gmail.read(args.id);
+            emit({ type: 'tool_done', id, result: call.name === 'email_search' ? { query: found.query, count: found.count } : { from: found.from, subject: found.subject } });
+            results.push({ functionResponse: { name: call.name, response: { result: found } } });
+            continue;
+          }
+
+          // Sending an email: the draft shows as a card; nothing is sent until the user presses send there.
+          if (call.name === 'email_draft') {
+            if (typeof confirmEmail !== 'function') throw new Error('الإيميل غير متاح حالياً.');
+            if (!gmail.status().connected) {
+              const e = new Error('Gmail غير مربوط. اطلب من المستخدم يربطه من الإعدادات (قسم Gmail).');
+              e.detail = 'gmail_not_connected';
+              throw e;
+            }
+            emit({ type: 'stage', id, text: 'بانتظار مراجعتك للإيميل' });
+            const outcome = await confirmEmail({
+              id,
+              from: gmail.status().email || '',
+              to: String(args.to || ''),
+              cc: String(args.cc || ''),
+              subject: String(args.subject || ''),
+              body: String(args.body || ''),
+              reply_to_id: args.reply_to_id ? String(args.reply_to_id) : '',
+            });
+            emit({ type: 'tool_done', id, result: outcome });
+            results.push({ functionResponse: { name: call.name, response: { result: outcome } } });
             continue;
           }
 

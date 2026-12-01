@@ -10,7 +10,7 @@ const { app, shell } = require('electron');
 const KINDS = ['file', 'folder', 'app', 'url'];
 const KIND_NAMES = { file: 'ملف', folder: 'مجلد', app: 'تطبيق', url: 'صفحة ويب' };
 // Permissions remembered as "always": the four kinds of opening, and controlling the mouse and keyboard.
-const PERM_KINDS = [...KINDS, 'control'];
+const PERM_KINDS = [...KINDS, 'control', 'email'];
 
 // Files that would run code when "opened": never opened as a file. Apps go through the "app" kind instead.
 const RUNNABLE = /\.(exe|bat|cmd|com|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|hta|cpl|reg|lnk|jar|sh|command|app|scpt)$/i;

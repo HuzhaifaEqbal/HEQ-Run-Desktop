@@ -27,7 +27,51 @@ const OPEN_KINDS = [
   ['app', 'التطبيقات', 'يشغّل تطبيقاً مثبّتاً على جهازك بالاسم'],
   ['url', 'صفحات الويب', 'يفتح الرابط في متصفحك الافتراضي'],
   ['control', 'الماوس والكيبورد', 'يشوف الشاشة ويكبس ويكتب داخل أي تطبيق'],
+  ['email', 'قراءة الإيميل', 'يقرأ إيميلاتك في Gmail (الإرسال دائماً بعد مراجعتك)'],
 ] as const;
+
+// Gmail: connect once with Google's own sign-in; the mail stays between this computer and Google.
+function GmailRow() {
+  const heq = (window as any).heq;
+  const [state, setState] = useState<{ connected: boolean; email?: string; error?: string; busy?: boolean }>({ connected: false });
+  useEffect(() => {
+    void heq?.gmailStatus?.().then((s: any) => s && setState(s)).catch(() => {});
+  }, []);
+  const connect = async () => {
+    setState((s) => ({ ...s, busy: true, error: '' }));
+    const s = await heq?.gmailConnect?.().catch((e: any) => ({ connected: false, error: e?.message }));
+    setState({ ...(s || { connected: false }), busy: false });
+  };
+  const disconnect = async () => {
+    setState((s) => ({ ...s, busy: true }));
+    const s = await heq?.gmailDisconnect?.().catch(() => ({ connected: false }));
+    setState({ ...(s || { connected: false }), busy: false });
+  };
+  return (
+    <div className="settings-row">
+      <div className="settings-row-info">
+        <div className="settings-row-title">Gmail</div>
+        <div className="muted small">
+          {state.connected
+            ? `مربوط بـ ${state.email || 'حسابك'}. هجين يقرأ ويحضّر الإيميلات، وما بيبعت شي إلا بعد ما تراجعه وتكبس إرسال.`
+            : state.busy
+              ? 'كمّل تسجيل الدخول بصفحة Google اللي انفتحت بمتصفحك…'
+              : 'اربط حسابك ليقدر هجين يقرأ إيميلاتك ويحضّرلك الردود. الإيميلات بتضل بين جهازك وGoogle.'}
+        </div>
+        {state.error && <div className="small" style={{ color: 'var(--bad)' }}>{state.error}</div>}
+      </div>
+      {state.connected ? (
+        <button type="button" className="btn-ghost" onClick={() => void disconnect()} disabled={state.busy}>
+          فصل الربط
+        </button>
+      ) : (
+        <button type="button" className="btn-primary compact-primary" onClick={() => void connect()} disabled={state.busy}>
+          ربط Gmail
+        </button>
+      )}
+    </div>
+  );
+}
 function OpenPermissionsRow() {
   const heq = (window as any).heq;
   const [always, setAlways] = useState<string[]>([]);
@@ -316,6 +360,7 @@ export function Account({
           </div>
 
           <OpenPermissionsRow />
+          <GmailRow />
 
           <div className="settings-guarantees">
             <div className="guarantee-chip">

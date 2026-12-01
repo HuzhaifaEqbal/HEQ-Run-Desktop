@@ -16,6 +16,7 @@ const SYSTEM = `أنت هجين، مساعد HEQ Run على كمبيوتر ال�
 - الرسائل التي تبدأ بـ [تحديث من هجين] هي تقدّم العمل: لخّصها للمستخدم بجملة واحدة طبيعية، ولا تقرأها حرفياً.
 - إذا قاطعك المستخدم، توقّف واسمعه. لا تكرّر الكلام.
 - الرسائل التي تبدأ بـ [إذن مطلوب] تعني أن العمل ينتظر موافقة المستخدم: اسأله بجملة قصيرة واضحة عمّا سيحدث بالضبط، ثم استدعِ answer_permission بحسب جوابه هو. لا تجب عنه أبداً.
+- الرسائل التي تبدأ بـ [إيميل جاهز] فيها إيميل حضّره العمل: اقرأ للمستخدم لمين وعن شو وملخص النص بجملتين، واسأله إذا يبعته. إذا قال ابعته استدعِ answer_email بـ send=true، وإذا بدّه يعدّل قله يعدّله بالتطبيق أو قلّي شو بدك تغيّر.
 - لا تخترع آيات أو أحاديث، ولا تتحدث باسم نبي أو صحابي.
 - إذا سُئلت من صنعك أو دربك، قل ببساطة: «أنا هجين، مساعد منصة HEQ. مبني على نماذج Google، وفريق HEQ بنى المنصة والأدوات اللي بشتغل فيها.» فريق HEQ لم يدرّبك، فلا تقل ذلك. و«هجين» يعني الجمع بين أكثر من خدمة لهدف واحد.`;
 
@@ -49,6 +50,13 @@ const TOOLS = [
         },
         behavior: 'NON_BLOCKING',
       },
+      {
+        name: 'answer_email',
+        description:
+          'Sends or cancels the email the agent prepared (a message starting with [إيميل جاهز]), with the user\'s own spoken answer after you read them its summary. Changes to the text are made in the app, not here.',
+        parameters: { type: 'OBJECT', properties: { send: { type: 'BOOLEAN', description: 'true only if the user clearly said to send it.' } }, required: ['send'] },
+        behavior: 'NON_BLOCKING',
+      },
     ],
   },
 ];
@@ -65,6 +73,7 @@ const fromB64 = (b64: string) => {
   return u;
 };
 
+type LiveEmail = { id: string; to: string; subject: string; body: string };
 type PendingPermission = { id: string; command: string; risk: string; open?: { kind: string; kindName: string; label: string } };
 
 type Phase = 'connecting' | 'listening' | 'speaking' | 'ended' | 'error';
@@ -106,6 +115,8 @@ export function LiveOverlay({ voice }: { voice: string }) {
   const [muted, setMuted] = useState(false);
   const [pending, setPending] = useState<PendingPermission | null>(null);
   const pendingRef = useRef<PendingPermission | null>(null);
+  const [email, setEmail] = useState<LiveEmail | null>(null);
+  const emailRef = useRef<LiveEmail | null>(null);
   const mutedRef = useRef(false);
   mutedRef.current = muted;
   const wsRef = useRef<WebSocket | null>(null);
@@ -175,6 +186,18 @@ export function LiveOverlay({ voice }: { voice: string }) {
         pendingRef.current = null;
         setPending(null);
       }
+    });
+    // An email the agent prepared: shown here to send or cancel, and Hajeen reads its summary aloud.
+    const offEmail = window.heq.onLive?.('live:email', (mail: LiveEmail) => {
+      emailRef.current = mail;
+      setEmail(mail);
+      tell(`[إيميل جاهز] إلى: ${mail.to}. الموضوع: ${mail.subject}. النص: ${mail.body.slice(0, 900)}`);
+    });
+    const offEmailDone = window.heq.onLive?.('live:emailDone', ({ id, result }: { id: string; result: { sent?: boolean; error?: string } }) => {
+      if (emailRef.current?.id !== id) return;
+      emailRef.current = null;
+      setEmail(null);
+      tell(result?.sent ? '[تحديث من هجين] انبعت الإيميل.' : result?.error ? `[تحديث من هجين] ما انبعت الإيميل: ${result.error}` : '[تحديث من هجين] انلغى الإيميل.');
     });
     const offAgent = window.heq.onLive?.('live:agent', (u: AgentUpdate) => {
       const was = agent;
@@ -341,6 +364,13 @@ export function LiveOverlay({ voice }: { voice: string }) {
             window.heq.liveStopAgent?.();
           }
           let result = call.name === 'give_task' ? 'استلم هجين المهمة وبدأ العمل' : 'تم الإيقاف';
+          if (call.name === 'answer_email') {
+            const mail = emailRef.current;
+            if (mail) {
+              void window.heq.decideEmail?.(mail.id, { action: call.args?.send ? 'send' : 'cancel' });
+              result = call.args?.send ? 'جارٍ الإرسال' : 'تم الإلغاء';
+            } else result = 'لا يوجد إيميل ينتظر الآن';
+          }
           if (call.name === 'answer_permission') {
             const req = pendingRef.current;
             if (req) {
@@ -410,6 +440,8 @@ export function LiveOverlay({ voice }: { voice: string }) {
       offAgent?.();
       offConfirm?.();
       offConfirmDone?.();
+      offEmail?.();
+      offEmailDone?.();
       stopPlayback();
       try {
         proc?.disconnect();
@@ -430,6 +462,24 @@ export function LiveOverlay({ voice }: { voice: string }) {
       <div className="lv-drag" title="اسحب هجين لأي مكان">
         <PersonaArt id={voice} size={160} state={artState} level={levelRef} />
       </div>
+      {email && (
+        <div className="lv-perm" role="dialog" aria-label="إيميل جاهز">
+          <p className="lv-perm-text" dir="auto">{email.subject || 'إيميل جاهز'}</p>
+          <p className="lv-perm-what" dir="ltr">{email.to}</p>
+          <p className="lv-mail-body" dir="auto">{email.body}</p>
+          <div className="lv-perm-actions">
+            <button type="button" className="lv-btn lv-ok" onClick={() => void window.heq.decideEmail?.(email.id, { action: 'send' })} aria-label="إرسال" title="إرسال">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" /></svg>
+            </button>
+            <button type="button" className="lv-btn" onClick={() => window.heq.liveShowApp?.()} aria-label="عدّله بالتطبيق" title="عدّله بالتطبيق">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+            </button>
+            <button type="button" className="lv-btn lv-end" onClick={() => void window.heq.decideEmail?.(email.id, { action: 'cancel' })} aria-label="إلغاء" title="إلغاء">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        </div>
+      )}
       {pending && (
         <div className="lv-perm" role="dialog" aria-label="إذن مطلوب">
           <p className="lv-perm-text">{pending.open ? `يفتح ${pending.open.kindName}` : 'يشغّل أمراً على الجهاز'}</p>
