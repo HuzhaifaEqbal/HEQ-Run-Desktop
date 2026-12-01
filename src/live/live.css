@@ -29,6 +29,13 @@ html.live-overlay-page body::before, html.live-overlay-page body::after { displa
 .lv-btn.on { background: #fff; color: #000; }
 .lv-end { background: rgba(220, 38, 38, 0.85); border-color: transparent; }
 .lv-end:hover { background: #dc2626; }
+/* A permission the agent waits for, shown on Hajeen's floating window. */
+.lv-perm { -webkit-app-region: no-drag; width: 100%; max-width: 310px; padding: 10px 12px; border-radius: 16px; background: rgba(12, 12, 14, 0.88); border: 1px solid rgba(255, 255, 255, 0.18); text-align: center; animation: lv-in 0.25s ease both; }
+.lv-perm-text { margin: 0; color: #fff; font-size: 13px; font-weight: 600; }
+.lv-perm-what { margin: 4px 0 8px; color: rgba(255, 255, 255, 0.72); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-perm-actions { display: flex; justify-content: center; gap: 8px; }
+.lv-ok { background: #fff; color: #000; }
+.lv-ok:hover { background: #e5e5e5; }
 @keyframes lv-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 /* Persona picker */

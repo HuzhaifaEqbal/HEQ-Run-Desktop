@@ -15,6 +15,7 @@ const SYSTEM = `أنت هجين، مساعد HEQ Run على كمبيوتر ال�
 - إذا طلب إيقاف العمل الجاري، استدعِ stop_task.
 - الرسائل التي تبدأ بـ [تحديث من هجين] هي تقدّم العمل: لخّصها للمستخدم بجملة واحدة طبيعية، ولا تقرأها حرفياً.
 - إذا قاطعك المستخدم، توقّف واسمعه. لا تكرّر الكلام.
+- الرسائل التي تبدأ بـ [إذن مطلوب] تعني أن العمل ينتظر موافقة المستخدم: اسأله بجملة قصيرة واضحة عمّا سيحدث بالضبط، ثم استدعِ answer_permission بحسب جوابه هو. لا تجب عنه أبداً.
 - لا تخترع آيات أو أحاديث، ولا تتحدث باسم نبي أو صحابي.
 - إذا سُئلت من صنعك أو دربك، قل ببساطة: «أنا هجين، مساعد منصة HEQ. مبني على نماذج Google، وفريق HEQ بنى المنصة والأدوات اللي بشتغل فيها.» فريق HEQ لم يدرّبك، فلا تقل ذلك. و«هجين» يعني الجمع بين أكثر من خدمة لهدف واحد.`;
 
@@ -34,6 +35,20 @@ const TOOLS = [
         behavior: 'NON_BLOCKING',
       },
       { name: 'stop_task', description: 'Stops the work the agent is doing now.', parameters: { type: 'OBJECT', properties: {} }, behavior: 'NON_BLOCKING' },
+      {
+        name: 'answer_permission',
+        description:
+          "Answers the permission the agent is waiting for (a message starting with [إذن مطلوب]), with the user's own spoken answer. Call it only after the user clearly says yes or no.",
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            allow: { type: 'BOOLEAN', description: 'true if the user allowed it, false if they refused.' },
+            always: { type: 'BOOLEAN', description: 'true only if the user said to always allow this kind of thing.' },
+          },
+          required: ['allow'],
+        },
+        behavior: 'NON_BLOCKING',
+      },
     ],
   },
 ];
@@ -49,6 +64,8 @@ const fromB64 = (b64: string) => {
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   return u;
 };
+
+type PendingPermission = { id: string; command: string; risk: string; open?: { kind: string; kindName: string; label: string } };
 
 type Phase = 'connecting' | 'listening' | 'speaking' | 'ended' | 'error';
 
@@ -87,6 +104,8 @@ export function LiveOverlay({ voice }: { voice: string }) {
   const [heard, setHeard] = useState(''); // the user's words now
   const [note, setNote] = useState('');
   const [muted, setMuted] = useState(false);
+  const [pending, setPending] = useState<PendingPermission | null>(null);
+  const pendingRef = useRef<PendingPermission | null>(null);
   const mutedRef = useRef(false);
   mutedRef.current = muted;
   const wsRef = useRef<WebSocket | null>(null);
@@ -144,6 +163,19 @@ export function LiveOverlay({ voice }: { voice: string }) {
     };
 
     // The agent's progress, from the main window: a short update now and then, and its summary when it finishes.
+    // A permission the agent waits for: shown here with buttons, and Hajeen asks the user about it out loud.
+    const offConfirm = window.heq.onLive?.('live:confirm', (req: PendingPermission) => {
+      pendingRef.current = req;
+      setPending(req);
+      const what = req.open ? `يفتح ${req.open.kindName}: ${req.open.label}` : `يشغّل هذا الأمر على الجهاز: ${req.command}`;
+      tell(`[إذن مطلوب] هجين بدّه ${what}. اسأل المستخدم إذا بيسمح.`);
+    });
+    const offConfirmDone = window.heq.onLive?.('live:confirmDone', ({ id }: { id: string }) => {
+      if (pendingRef.current?.id === id) {
+        pendingRef.current = null;
+        setPending(null);
+      }
+    });
     const offAgent = window.heq.onLive?.('live:agent', (u: AgentUpdate) => {
       const was = agent;
       agent = u;
@@ -308,7 +340,15 @@ export function LiveOverlay({ voice }: { voice: string }) {
             handedOff = false;
             window.heq.liveStopAgent?.();
           }
-          ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { result: call.name === 'give_task' ? 'استلم هجين المهمة وبدأ العمل' : 'تم الإيقاف', scheduling: 'SILENT' } }] } }));
+          let result = call.name === 'give_task' ? 'استلم هجين المهمة وبدأ العمل' : 'تم الإيقاف';
+          if (call.name === 'answer_permission') {
+            const req = pendingRef.current;
+            if (req) {
+              void window.heq.confirmCommand?.(req.id, { action: call.args?.allow ? (call.args?.always ? 'always' : 'allow') : 'deny' });
+              result = call.args?.allow ? 'تم السماح، والعمل مستمر' : 'تم الرفض';
+            } else result = 'لا يوجد إذن ينتظر الآن';
+          }
+          ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { result, scheduling: 'SILENT' } }] } }));
         }
         const sc = msg.serverContent;
         if (!sc) return;
@@ -368,6 +408,8 @@ export function LiveOverlay({ voice }: { voice: string }) {
       window.clearTimeout(endTimer);
       cancelAnimationFrame(meterRaf);
       offAgent?.();
+      offConfirm?.();
+      offConfirmDone?.();
       stopPlayback();
       try {
         proc?.disconnect();
@@ -388,6 +430,25 @@ export function LiveOverlay({ voice }: { voice: string }) {
       <div className="lv-drag" title="اسحب هجين لأي مكان">
         <PersonaArt id={voice} size={160} state={artState} level={levelRef} />
       </div>
+      {pending && (
+        <div className="lv-perm" role="dialog" aria-label="إذن مطلوب">
+          <p className="lv-perm-text">{pending.open ? `يفتح ${pending.open.kindName}` : 'يشغّل أمراً على الجهاز'}</p>
+          <p className="lv-perm-what" dir="auto">{pending.open ? pending.open.label : pending.command}</p>
+          <div className="lv-perm-actions">
+            <button type="button" className="lv-btn lv-ok" onClick={() => void window.heq.confirmCommand?.(pending.id, { action: 'allow' })} aria-label="اسمح هالمرة" title="اسمح هالمرة">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L19 7" /></svg>
+            </button>
+            {pending.open && (
+              <button type="button" className="lv-btn" onClick={() => void window.heq.confirmCommand?.(pending.id, { action: 'always' })} aria-label="اسمح دايماً" title="اسمح دايماً">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12l5 5L17 7M9 15l2 2L22 6" /></svg>
+              </button>
+            )}
+            <button type="button" className="lv-btn lv-end" onClick={() => void window.heq.confirmCommand?.(pending.id, { action: 'deny' })} aria-label="لا" title="لا">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        </div>
+      )}
       <div className="lv-words" aria-live="polite">
         {said ? <p className="lv-said">{said}</p> : heard ? <p className="lv-heard">{heard}</p> : note ? <p className="lv-note">{note}</p> : phase === 'connecting' ? <p className="lv-note">…</p> : null}
       </div>

@@ -198,7 +198,7 @@ declare global {
       liveStopAgent?: () => void;
       liveAgentUpdate?: (update: { running: boolean; task: string; recent: string[]; final: string }) => void;
       liveShowApp?: () => void;
-      onLive?: (channel: 'live:task' | 'live:stopAgent' | 'live:agent' | 'live:closed', callback: (data: any) => void) => () => void;
+      onLive?: (channel: 'live:task' | 'live:stopAgent' | 'live:agent' | 'live:closed' | 'live:confirm' | 'live:confirmDone', callback: (data: any) => void) => () => void;
       live?: (payload: {
         event: 'utterance' | 'agent_done' | 'agent_progress';
         utterance?: string;
@@ -2297,7 +2297,7 @@ export function App() {
                     <span className="risk-badge safe">فتح فقط</span>
                   </div>
                   <pre className="approval-cmd" dir="auto">{pendingCommand.open.label}</pre>
-                  <div className="muted small">بيفتحه بس. ما بيعدّل ولا بيحذف ولا بيشغّل أوامر. «اسمح دايماً» بتنطبق على كل {pendingCommand.open.kindName} بعد هيك، وفيك تلغيها من الإعدادات.</div>
+                  <div className="muted small">بيفتحه بس. ما بيعدّل ولا بيحذف ولا بيشغّل أوامر. «اسمح دايماً» بتخليه يفتح أي ملف أو مجلد أو تطبيق أو رابط بعد هيك بدون ما يسأل، وفيك تلغيها من الإعدادات.</div>
                   <div className="approval-actions">
                     <button type="button" className="btn-primary compact-primary" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'allow' })}>
                       اسمح هالمرة

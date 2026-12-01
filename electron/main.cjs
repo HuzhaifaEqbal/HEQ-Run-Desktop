@@ -804,13 +804,17 @@ app.whenReady().then(() => {
           send('agent:event', { type: 'confirm_publish', draft });
         });
 
+      // An approval shows in the chat and, during a live call, in Hajeen's floating window too, so the user can
+      // allow it there (or by voice) without coming back to the app.
       const confirmCommand = (req) =>
         new Promise((resolve) => {
           pendingCommandConfirmations.set(req.id, (decision) => {
             send('agent:event', { type: 'command_resolved', id: req.id, decision });
+            if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:confirmDone', { id: req.id });
             resolve(decision);
           });
           send('agent:event', { type: 'confirm_command', request: req });
+          if (liveWin && !liveWin.isDestroyed()) liveWin.webContents.send('live:confirm', req);
         });
 
       const allowedModels = new Set(['auto', 'pro', 'hybrid', 'lite', 'ultra']);

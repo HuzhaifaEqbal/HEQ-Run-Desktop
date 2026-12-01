@@ -277,7 +277,8 @@ async function runAgent(
               if (typeof confirmCommand !== 'function') throw new Error('الفتح على الجهاز غير متاح حالياً.');
               emit({ type: 'stage', id, text: 'بانتظار إذنك للفتح' });
               const decision = await confirmCommand({ id, command: target.label, cwd: '', risk: 'open', open: { kind, kindName: KIND_NAMES[kind], label: target.label } });
-              if (decision?.action === 'always') setAlways(kind, true);
+              // "Always" covers opening anything (file, folder, app, page): asking again per kind felt like asking every time.
+              if (decision?.action === 'always') ['file', 'folder', 'app', 'url'].forEach((k) => setAlways(k, true));
               else if (decision?.action !== 'allow') {
                 const denied = 'رفض المستخدم الفتح.';
                 emit({ type: 'tool_failed', id, error: denied, detail: 'user_denied' });

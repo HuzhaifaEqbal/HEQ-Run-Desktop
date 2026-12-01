@@ -53,7 +53,7 @@ contextBridge.exposeInMainWorld('heq', {
   liveAgentUpdate: (update) => ipcRenderer.send('live:agent', update),
   liveShowApp: () => ipcRenderer.send('live:showApp'),
   onLive: (channel, callback) => {
-    if (!['live:task', 'live:stopAgent', 'live:agent', 'live:closed'].includes(channel)) return () => {};
+    if (!['live:task', 'live:stopAgent', 'live:agent', 'live:closed', 'live:confirm', 'live:confirmDone'].includes(channel)) return () => {};
     const wrapped = (_event, data) => callback(data);
     ipcRenderer.on(channel, wrapped);
     return () => ipcRenderer.removeListener(channel, wrapped);
