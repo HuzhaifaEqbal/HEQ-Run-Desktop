@@ -2,97 +2,103 @@
   <img src="docs/icon.png" width="112" alt="HEQ Run">
 </p>
 
-<h1 align="center">HEQ Run Desktop</h1>
+<h1 align="center">HEQ Run</h1>
 
 <p align="center">
-  <b>مساحة عمل ذكية تجمع الوكيل «هجين» للبرمجة والطرفية والمتصفح وصناعة المواقع والفيديو — مباشرة على جهازك</b><br>
-  Your all-in-one local workspace powered by Hajeen — for coding, terminal workflows, built-in browsing, websites, and vertical videos on your own computer.
+  <b>هجين يشتغل على جهازك: يبني المواقع، يصنع فيديوهات لايت موشن، يحكي معك بالصوت، ويشتغل بتطبيقاتك وإيميلاتك.</b><br>
+  Hajeen works on your computer: it builds websites, makes Light Motion videos, talks with you by voice, and works in your apps and email.
 </p>
 
 <p align="center">
-  <a href="https://github.com/HuzhaifaEqbal/HEQ-Run-Desktop/releases/latest/download/HEQ-Run-Setup.exe"><b>⬇ تنزيل الإصدار v0.4.3 لويندوز · Download v0.4.3 for Windows</b></a>
+  <a href="https://github.com/HuzhaifaEqbal/HEQ-Run-Desktop/releases/latest/download/HEQ-Run-Setup.exe"><b>تنزيل v0.4.4 لويندوز · Download v0.4.4 for Windows</b></a>
   &nbsp;·&nbsp;
-  <a href="https://heq-run-6hf7.onrender.com">الموقع · Website</a>
+  <a href="https://heqrun.com">الموقع · Website</a><!-- live after the domain move; old: https://heq-run-6hf7.onrender.com -->
   &nbsp;·&nbsp;
   <a href="#english">English</a>
 </p>
 
-<p align="center"><img src="docs/chat.png" alt="مساحة العمل والمحادثة مع هجين في HEQ Run Desktop"></p>
+<p align="center"><img src="docs/chat.png" alt="شاشة البداية في HEQ Run"></p>
 
 ---
 
 <div dir="rtl">
 
-## ما هو HEQ Run Desktop؟
+## شو هو HEQ Run؟
 
-**HEQ Run Desktop** هو تطبيق سطح مكتب لنظام ويندوز يضع بين يديك الوكيل الذكي **«هجين»** ليعمل مباشرة داخل مجلد مشروعك على جهازك.
+HEQ Run تطبيق على الكمبيوتر فيه هجين: بتحكيله شو بدك بكلماتك، وهو بيعمله. بيبني المواقع وبيوريك ياها، بيصنع فيديوهات لايت موشن وبيصدّرها على جهازك، بيفتح التطبيقات وبيكتب فيها، وبيحكي معك بالصوت وإنت شغّال. وكل خطوة حساسة بتستنى موافقتك.
 
-بدلاً من التنقّل بين عدة أدوات منفصلة، يمكنك وصف ما تريده بلغتك الطبيعية أو بالصوت أو بإرفاق صور وملفات، وسيتولى **هجين** تنفيذ المهمة خطوة بخطوة أمامك بشفافية كاملة:
+30 شخصية وصوت · 100 قالب لايت موشن · فيديوهات حتى 5 دقائق تتصدّر على جهازك · عربي وإنجليزي.
 
-- **البرمجة وتعديل المشاريع:** يقرأ بنية مشروعك، يبحث داخل الملفات، يكتب الكود ويعدّله مع عرض الفروقات وحفظ نقاط استعادة تلقائية.
-- **طرفية تفاعلية مدمجة:** يشغّل الأوامر والاختبارات محلياً داخل مجلد مشروعك مع إمكانية تشغيل الأوامر يدوياً أو بضغطة واحدة.
-- **متصفح مدمج داخل التطبيق:** يعرض صفحات الويب بملء الارتفاع ويتيح لهجين فحصها والتفاعل معها أمامك مع إمكانية تولّيك التحكم في أي لحظة.
-- **صناعة فيديوهات الموشن والمواقع:** ينشئ مواقع كاملة وفيديوهات عمودية (`9:16`) من ملفاتك وأصواتك وشخصياتك، ويفحص الإطارات قبل التصدير، ثم يصدّر الفيديو مباشرة على جهازك.
-- **التفاعل الصوتي وإرفاق الصور والفيديو:** تحدّث مباشرة عبر الميكروفون، واستمع لردود هجين صوتياً، وأرفق الصور أو ملفات المشروع أو مقاطع الفيديو — حيث يقوم التطبيق بقصّ لقطات مفتاحية من الفيديو محلياً على جهازك ليقرأها هجين ويحلّلها.
-- **المهارات المخصّصة (`/`):** احفظ أسلوب عملك المفضل كمهارة جاهزة وأعد استخدامها في أي مشروع بكتابة `/` داخل حقل الإرسال.
-- **التكامل مع منظومة HEQ Link:** مزامنة تلقائية للباقة والرصيد، وإمكانية نشر أعمالك ومقاطعك مباشرة عبر حسابك المرتبط.
+النموذج واحد (**HEQ Auto**): هجين يختار العمق المناسب لكل مهمة لحاله.
 
-<p align="center"><img src="docs/menu.png" width="720" alt="القائمة والتنقل داخل HEQ Run Desktop"></p>
+وتقدر تختار وضع التنفيذ اللي بيناسبك:
 
-## المهارات المخصّصة (`/`)
+- **تخطيط:** يكتب الخطة أولاً وينتظر موافقتك.
+- **موافقة ذكية:** يسألك قبل الخطوات الحساسة.
+- **تلقائي:** ينفّذ المهمة كاملة وحده.
 
-المهارة هي أسلوب عمل محفوظ تختاره بكتابة `/` في حقل الإرسال لتطبيق نفس الهوية والتعليمات على أي مشروع أو فيديو دون إعادة الشرح في كل مرة، كما يمكنك إنشاء مهاراتك الخاصة وتعديلها من إعدادات الحساب.
+<p align="center"><img src="docs/menu.png" width="720" alt="قائمة الحساب داخل HEQ Run"></p>
 
-<p align="center"><img src="docs/skills-menu.png" width="720" alt="قائمة المهارات السريعة"></p>
+<p align="center"><img src="docs/skills-menu.png" width="720" alt="قائمة الإعدادات السريعة: الشخصية والكتابة بالصوت والوضع والمهارات"></p>
 
-<p align="center"><img src="docs/skills-page.png" width="720" alt="إدارة المهارات في إعدادات الحساب"></p>
+## القدرات
 
-## جديد الإصدار v0.4.3
+### لايت موشن
+ارمي فيديو أو صوت، وهجين بيفرّغه، بيختار القالب المناسب لكلامك، وبيرسم عالم متحرك حوله. بتراجع المشاهد، بتعدّل بالكلام، وبيتصدّر على جهازك بجودة 1080×1920.
 
-- **شعار هجين العائم والنابض بالصوت:** عند استماعك لردود هجين صوتياً يظهر شعاره العائم نابضاً مع ذبذبات الصوت الحية، ويمكنك سحبه وتحريكه بحرية لأي مكان على الشاشة.
-- **نطق صوتي متدفّق فائق السرعة + تفريغ صوتي محلي:** بدء نطق الجملة الأولى فوراً أثناء تحضير باقي الجمل في الخلفية، مع دعم التشغيل المحلي لنموذج التفريغ الصوتي وتخصيص مسار مستقل للصوت.
-- **أيقونات سفلية نظيفة وحالة تنفيذ دقيقة للطرفية:** أزرار أيقونات أنيقة للاستماع والنسخ في نهاية كل رد، مع عرض واضح لنجاح أو فشل كل أمر طرفية ودعم المعاملات المركّبة على ويندوز.
-- **إرسال الفيديوهات وقص اللقطات محلياً على جهازك:** أرفق أو اسحب أي ملف فيديو إلى المحادثة، أو اطلب من هجين فحص فيديو داخل مشروعك، ليقوم التطبيق بقصّ لقطات مفتاحية محلياً على حاسوبك وقراءتها وتحليلها دون إثقال الخادم.
-- **واجهة زجاجية هادئة (أسود داكن / أبيض فاتح):** تصميم نظيف وبسيط بلا كروت زائدة في المحادثة، مع إمكانية التبديل بين المظهر الداكن والفاتح من إعدادات الحساب.
-- **معاينة متناسقة ومرنة:** معاينة فيديو عمودية (`9:16`) بحجم رشيق متناسق، ومعاينة متصفح بملء الارتفاع بدون فراغات، مع إمكانية سحب وتغيير عرض الأعمدة لتناسب أي حجم شاشة.
+### مواقع
+اوصف الموقع اللي ببالك، وهجين بيصممه وبيبنيه وبيفتحه قدامك وهو شغّال. بتعدّل عليه بالكلام لحد ما يصير متل ما بدك.
 
-## مستويات الأداء داخل التطبيق
+### مكالمة حية
+احكي معه بالصوت متل ما بتحكي مع صاحبك. بيطلع بنافذة صغيرة فوق كل التطبيقات، بيسمعك، بتقاطعه بأي وقت، بيعطي الشغل للوكيل وبيخبرك شو صار بصدق. فيه 30 شخصية، لكل وحدة شكلها وصوتها (4 مجانية، والباقي على الخطط المدفوعة)، وبيحكي بصيغة جنس الشخصية.
 
-يمكنك اختيار المستوى الأنسب لمهمتك مباشرة من حقل الإرسال:
+<p align="center"><img src="docs/live-call.png" width="720" alt="نافذة هجين العائمة أثناء المكالمة الحية"></p>
 
-| المستوى | الوصف |
-|---|---|
-| **HEQ Auto** | يختار تلقائياً التوازن الأنسب بين السرعة والعمق حسب صعوبة المهمة |
-| **HEQ Pro** | تفكير عميق للبرمجة المعقدة، التخطيط المعماري، وأوامر الطرفية |
-| **HEQ Hybrid** | قدرة هجينة متقدمة للمشاريع الثقيلة والمراجعة الدقيقة |
-| **HEQ Lite** | استجابة سريعة واقتصادية للأسئلة والتعديلات الخفيفة |
+<p align="center"><img src="docs/personas.png" width="720" alt="اختيار شخصية وصوت هجين"></p>
 
-كما يمكنك اختيار وضع التنفيذ المناسب لك:
-- **تخطيط فقط:** يعرض الخطة والمقترحات دون تعديل ملفاتك.
-- **موافقة ذكية:** يطلب موافقتك قبل تشغيل الأوامر الحساسة.
-- **تلقائي:** ينفّذ الخطوات بسلاسة ومتابعة مباشرة.
+### على جهازك
+بيفتح ملفاتك ومجلداتك وتطبيقاتك وروابطك، بيشوف الشاشة، بيكبس وبيكتب بأي تطبيق (بما فيه العربي)، وبيقرأ بريدك في Gmail ويحضّر الردود ككرت بتعدّله وبترسله بنفسك. دائماً بإذنك: مرة، أو دائماً، أو لا — ويظهر شريط أحمر مع زر إيقاف على الشاشة طالما بيتحكم بالماوس والكيبورد.
 
-## كيفية البدء خلال دقيقة
+<p align="center"><img src="docs/skills-page.png" width="720" alt="قسم الأذونات في الإعدادات"></p>
+
+### كود وطرفية
+بيقرأ مشروعك، بيعدّل الكود بفروقات واضحة، بيشغّل الأوامر والاختبارات، وبيصلح الأخطاء.
+
+## مواقع جاهزة
+
+على [heqrun.com](https://heqrun.com)<!-- live after the domain move; old: https://heq-run-6hf7.onrender.com --> في مواقع عملها هجين، كل موقع معه الطلب اللي بيعمل مثله. انسخ الطلب والصقه في HEQ Run على جهازك.
+
+## جديد الإصدار v0.4.4
+
+- **مكالمة حية مع Gemini Live:** صوت بالوقت الفعلي، تقاطعه بأي وقت، نافذة عائمة فوق كل التطبيقات، و30 شخصية لكل وحدة رسمتها وصوتها.
+- **عمل مباشر على جهازك:** هجين يفتح الملفات والمجلدات والتطبيقات والروابط، ويتحكم بالماوس والكيبورد في أي تطبيق، بإذنك ومع شريط إيقاف على الشاشة.
+- **Gmail:** يبحث ويقرأ بريدك بإذنك، وتظهر الرسائل ككرت فيه تعديل وإرسال؛ ما في أي رسالة بتنرسل بدون كبستك. بريدك يبقى بين جهازك وGoogle.
+- **أذونات واضحة:** تحكم بالأذونات من الإعدادات (الفتح، الماوس والكيبورد، قراءة البريد) ومن النافذة العائمة أثناء المكالمة، وحتى بالصوت.
+- **شكل جديد:** وجه هجين ببداية مربع الرسالة (اكبس للمكالمة)، زر إعدادات واحد، منتقي شخصيات تتصفحه بالسحب، إعدادات بشريط أيقونات جانبي، قائمة حساب بصورتك، ألواح جانبية مسطحة، لوحة مشروع بمحادثاتك وملفاتك، وشاشة بداية ببدايات متحركة تشمل «ارمي فيديو».
+- **صوت صادق:** المكالمة ما بتقول إن الشغلة خلصت إلا بعد ما يأكد الوكيل، وأي فشل بيتقال بوضوح.
+
+## كيفية البدء
 
 1. نزّل مثبّت ويندوز [`HEQ-Run-Setup.exe`](https://github.com/HuzhaifaEqbal/HEQ-Run-Desktop/releases/latest/download/HEQ-Run-Setup.exe) وشغّله.
-2. في حال ظهور تنبيه حماية ويندوز (لأن التطبيق قيد التوقيع الرقمي)، اختر **More info** ثم **Run anyway**.
-3. سجّل الدخول بحسابك على [موقع HEQ Run](https://heq-run-6hf7.onrender.com) — سيفتح المتصفح لتأكيد الدخول ثم يعود بك إلى التطبيق تلقائياً.
-4. اختر مجلد مشروعك من جهازك وابدأ العمل مع **هجين** فوراً.
+2. إذا ظهر تنبيه حماية ويندوز (SmartScreen)، اختر **More info** ثم **Run anyway**.
+3. سجّل الدخول بحسابك في **HEQ Link** — سيفتح المتصفح لتأكيد الدخول ثم يرجعك إلى التطبيق.
+4. اختر مجلد مشروعك وابدأ الشغل مع هجين.
 
-<p align="center"><img src="docs/sign-in.png" width="640" alt="شاشة تسجيل الدخول في HEQ Run Desktop"></p>
+<p align="center"><img src="docs/sign-in.png" width="640" alt="شاشة تسجيل الدخول في HEQ Run"></p>
 
-## الخصوصية والتشغيل المحلي
+## الخصوصية
 
-- جميع ملفات مشروعك، أوامر الطرفية، المتصفح المدمج، وتصدير الفيديو تعمل **محلياً 100% على جهازك**.
-- لا تُغادر ملفات التصدير جهازك ولا تُرفع لأي خادم خارجي.
-- يمكنك إيقاف أي مهمة أو سحب التحكم في المتصفح أو تعديل الإعدادات في أي لحظة.
+- ملفات مشروعك، وأوامر الطرفية، والمتصفح المدمج، وتصيير الفيديوهات كلها تشتغل محلياً على جهازك.
+- ملفات التصدير ما بتغادر جهازك وما بترتفع لأي خادم خارجي.
+- يمكنك إيقاف أي مهمة أو سحب التحكم في أي لحظة.
+- الوصول إلى Gmail اختياري، يُطلب مرة واحدة، وتقدر تفصله من الإعدادات في أي وقت؛ رسائلك ما بتمر أبداً عبر خوادم HEQ.
 
 ## متطلبات التشغيل
 
 - نظام تشغيل **Windows 10** أو **Windows 11** (64-bit).
 - مساحة تخزين فارغة تقارب **1 غيغابايت**.
-- اتصال بالإنترنت للتواصل مع هجين (تصدير الفيديو والعمل على الملفات محلياً على جهازك).
-- حساب على [HEQ Run](https://heq-run-6hf7.onrender.com).
+- اتصال بالإنترنت للتواصل مع هجين.
+- حساب **HEQ Link**.
 
 ## الدعم والملاحظات
 
@@ -106,52 +112,74 @@
 
 ## English
 
-### What is HEQ Run Desktop?
+### What it is
 
-**HEQ Run Desktop** is a Windows desktop workspace powered by **Hajeen**, an interactive assistant that works directly inside your project folder on your own computer.
+HEQ Run is a desktop app with Hajeen inside: tell it what you want in your own words, and it does it. It builds websites and shows them to you, makes Light Motion videos and renders them on your machine, opens apps and types in them, and talks with you by voice while you work. Every sensitive step waits for your OK.
 
-Describe your goal in plain language, by voice, or by attaching images and files, and Hajeen works through it step by step in front of you:
+30 personas and voices · 100 Light Motion templates · videos up to 5 minutes rendered on your machine · Arabic and English.
 
-- **Coding & Project Editing:** Reads your project structure, searches files, writes and edits code with clear diffs and automatic checkpoints.
-- **Interactive Local Terminal:** Runs project commands and checks locally on your computer, plus lets you run commands manually or with a single click.
-- **Built-In Browser:** Full-height web preview integrated right beside your chat so Hajeen can inspect pages while you keep full control at any time.
-- **Websites & Vertical Motion Videos (`9:16`):** Builds websites and vertical videos from your own assets, audio, and visuals, checks frames before export, and renders locally on your PC.
-- **Voice & Attachments:** Speak via microphone, listen to audio replies, and drag-and-drop images or files directly into the composer.
-- **Custom Skills (`/`):** Save reusable workflows and invoke them anytime with `/`.
-- **HEQ Link Integration:** Sync your plan and balance automatically, and publish finished work seamlessly.
+There is one model (**HEQ Auto**): Hajeen picks the right depth for each task by itself.
 
-### What's New in v0.4.3
+Choose how it runs:
 
-- **Floating Draggable Pulsing Voice Orb:** While Hajeen speaks, a floating glowing orb pulses in real time to the audio waveform and can be dragged anywhere on screen.
-- **Fast Sentence-Streaming TTS & Local STT:** Immediate first-sentence playback with background prefetching and local speech-to-text support.
-- **Clean Bottom Icon Actions & Accurate Terminal Status:** Minimal bottom icon buttons for Listen & Copy, accurate pass/fail badges on terminal commands, and automatic Windows PowerShell command chaining.
-- **Video Attachments with Local Frame Cutting:** Attach or drag-and-drop video files into chat (or ask Hajeen to inspect any project video); frames are extracted 100% locally on your PC so Hajeen can inspect and analyze the video visually.
-- **Calm Monochrome Glass UI (Dark & Light):** Distraction-free flat canvas chat with Dark/Light theme switching inside Account Settings.
-- **Clean Minimal Top Bar:** Brand menu, subtle project/chat context, and a single unified account & workspace menu.
-- **Balanced & Resizable Workspace:** Compact `9:16` video preview, edge-to-edge full-height browser preview, and fluid resizable columns for any window size.
-- **Built-In Interactive Terminal & One-Click Run:** Execute commands directly in the Terminal tab or click **Run in Terminal** on suggested commands.
-- **Voice Input & Audio Replies:** Built-in speech-to-text microphone input and text-to-speech playback on replies.
-- **Improved Reliability:** Faster, smoother execution for long tasks and video frame checks.
+- **Plan:** writes the plan first and waits for your approval.
+- **Smart approval:** asks you before sensitive steps.
+- **Auto:** runs the full task on its own.
 
-### Performance Tiers
+### What it does
 
-| Tier | Description |
-|---|---|
-| **HEQ Auto** | Automatically balances speed and depth for each task |
-| **HEQ Pro** | Deep reasoning for complex coding, planning, and terminal tasks |
-| **HEQ Hybrid** | Enhanced capacity for heavy projects and thorough reviews |
-| **HEQ Lite** | Fast and lightweight responses for quick edits and questions |
+#### Light Motion
+Drop a video or voice clip; Hajeen transcribes it, picks the template that fits what you say, and draws a moving world around it. Review the scenes, change them by chatting, and render locally in 1080×1920.
 
-### Getting Started
+#### Websites
+Describe the site you have in mind; Hajeen designs it, builds it, and opens it in front of you as it goes. Change it by chatting until it is right.
+
+#### Live call
+Talk to it like a friend. It floats in a small window above every app, hears you, lets you interrupt anytime, hands the work to the agent, and tells you honestly what happened. 30 personas, each with its own look and voice (4 free, the rest on paid plans); it speaks in the persona's gender.
+
+#### Your computer
+Opens your files, folders, apps, and links; sees the screen, clicks, and types in any app (Arabic included); reads your Gmail and drafts replies as a card you edit and send yourself. Always with permission: once, always, or no — and a red bar with a stop button stays on screen while it controls the mouse and keyboard.
+
+#### Code
+Reads your project, edits code with clear diffs, runs commands and tests, and fixes errors.
+
+### Ready sites
+
+On [heqrun.com](https://heqrun.com)<!-- live after the domain move; old: https://heq-run-6hf7.onrender.com --> there are sites Hajeen made, each with the request that makes one like it. Copy it into HEQ Run on your computer.
+
+### What's new in v0.4.4
+
+- **Live call with Gemini Live:** real-time voice, interrupt anytime, floating window above every app, and 30 personas with their own drawings and voices.
+- **Work on your computer:** Hajeen opens files, folders, apps, and links, and controls the mouse and keyboard in any app, with permission and a stop bar on screen.
+- **Gmail:** search and read your mail with permission; emails appear as a card with edit and send, and nothing is sent without your click. Mail stays between your computer and Google.
+- **Permissions:** manage permissions in Settings (open, mouse and keyboard, read email) and in the floating window during a call, also by voice.
+- **New look:** Hajeen's face starts the message box (tap to call), one settings button, a persona picker you swipe through, settings with an icon sidebar, an account menu with your photo, flat side panels, a project panel with your chats and files, and a welcome screen of moving starters including "drop a video".
+- **Honest voice:** the call only says something is done after the agent confirms it; failures are said plainly.
+
+### Getting started
 
 1. Download [`HEQ-Run-Setup.exe`](https://github.com/HuzhaifaEqbal/HEQ-Run-Desktop/releases/latest/download/HEQ-Run-Setup.exe) and run the installer.
-2. If Windows SmartScreen appears (while code-signing is pending), click **More info** → **Run anyway**.
-3. Sign in with your [HEQ Run](https://heq-run-6hf7.onrender.com) account and pick a project folder on your PC to start working with Hajeen.
+2. If Windows SmartScreen appears, click **More info** then **Run anyway**.
+3. Sign in with your **HEQ Link** account — the browser opens, confirms, and returns you to the app.
+4. Pick a project folder and start working with Hajeen.
 
-### Privacy & Requirements
+### Privacy
 
-- All file operations, terminal execution, browsing, and video rendering run **100% locally on your computer**.
-- **Requirements:** Windows 10 or 11 (64-bit), ~1 GB free disk space, internet connection for Hajeen, and an [HEQ Run](https://heq-run-6hf7.onrender.com) account.
+- Your project files, terminal commands, built-in browser, and video rendering run locally on your computer.
+- Exported files stay on your machine and are not uploaded to external servers.
+- You can stop any task or take back control at any moment.
+- Gmail access is optional, asked once, and can be disconnected in Settings; emails never pass through HEQ's servers.
+
+### Requirements
+
+- Windows 10 or 11 (64-bit).
+- About 1 GB of free disk space.
+- Internet connection for Hajeen.
+- A **HEQ Link** account.
+
+### Support
+
+If you run into a problem or have a suggestion, open a [new issue](https://github.com/HuzhaifaEqbal/HEQ-Run-Desktop/issues) with a short description of what happened.
 
 ---
 
