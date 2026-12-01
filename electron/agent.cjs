@@ -106,6 +106,27 @@ function readProjectMemory(project) {
   return '';
 }
 
+// The model sometimes leaks a few stray tokens between tool calls ("മിഷ", "მდ", "lep", "Mars.تم ..."). They are not
+// words for the user: letters from scripts the app never speaks are removed, and a lone short Latin fragment glued to
+// Arabic text (or standing alone next to Arabic) is dropped. Real English sentences, code and names stay.
+const FOREIGN_SCRIPT = /[^\p{Script=Arabic}\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]+/gu;
+function cleanSaid(pieces, { withCalls = false } = {}) {
+  const parts = pieces.map((p) => String(p || '').replace(FOREIGN_SCRIPT, ''));
+  // a step that only calls tools, with a stray word in front of it
+  if (withCalls && /^[A-Za-z]{1,6}[.,:]?$/.test(parts.join('').trim())) return '';
+  const hasArabic = parts.some((p) => /[؀-ۿ]/.test(p));
+  return parts
+    .map((p) => {
+      if (!hasArabic) return p;
+      const t = p.trim();
+      if (/^[A-Za-z]{1,6}[.,:]?$/.test(t)) return ''; // a fragment on its own
+      return p.replace(/(^|\s)[A-Za-z]{1,6}[.,:]?(?=[؀-ۿ])/g, '$1'); // a fragment glued to Arabic
+    })
+    .join('')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 async function runAgent(
   history,
   text,
@@ -197,11 +218,10 @@ async function runAgent(
       history.push(data.content);
       emit({ type: 'usage', usage: data.usage, routed: data.routed || null, limits: data.limits, balance: data.balance });
       // The model's private thinking (parts marked `thought`) stays in the history, never in the chat.
-      const said = data.content.parts
-        .filter((part) => part.thought !== true)
-        .map((part) => part.text || '')
-        .join('')
-        .trim();
+      const said = cleanSaid(
+        data.content.parts.filter((part) => part.thought !== true).map((part) => part.text || ''),
+        { withCalls: data.content.parts.some((part) => part.functionCall) }
+      );
       if (said) emit({ type: 'text', text: said, routed: data.routed || null });
 
       const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);

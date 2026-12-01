@@ -2,13 +2,16 @@
 // inside any app (Notepad, a chat app, a web page). Windows only for now.
 // - Seeing: a screenshot of the main screen, scaled down, sent to the model with its size.
 // - Acting: one long-lived PowerShell process sends real input through Windows (SendInput), so every action is
-//   quick and any text, Arabic included, types correctly. Coordinates are in the screenshot's own pixels.
+//   quick and any text, Arabic included, types correctly.
+// - Coordinates are on a 0-1000 grid over the picture (0,0 top-left, 1000,1000 bottom-right): the scale Gemini is
+//   trained to point with. Pixel coordinates of a resized picture made its clicks land in the wrong place.
+// - After a click, the new picture carries a red ring where the click landed, so the model can see if it hit.
 // It runs only after the user allows it (once for a task, or always), and a "stop" bar stays on screen meanwhile.
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { desktopCapturer, screen } = require('electron');
+const { desktopCapturer, nativeImage, screen } = require('electron');
 
 const SHOT_WIDTH = 1280;
 
@@ -155,21 +158,58 @@ function screenInfo() {
   return { d, physW, physH, w, h };
 }
 
-async function screenshot() {
+const GRID = 1000;
+
+// A red ring (with a dark outline, visible on any background) drawn into the picture at a 0-1000 point.
+function markPicture(image, gx, gy) {
+  const { width, height } = image.getSize();
+  const buf = image.toBitmap(); // BGRA on Windows
+  const cx = (gx / GRID) * width;
+  const cy = (gy / GRID) * height;
+  const paint = (r0, r1, b, g, r) => {
+    for (let y = Math.max(0, Math.floor(cy - r1)); y <= Math.min(height - 1, Math.ceil(cy + r1)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - r1)); x <= Math.min(width - 1, Math.ceil(cx + r1)); x++) {
+        const d = Math.hypot(x - cx, y - cy);
+        if (d < r0 || d > r1) continue;
+        const i = (y * width + x) * 4;
+        buf[i] = b;
+        buf[i + 1] = g;
+        buf[i + 2] = r;
+        buf[i + 3] = 255;
+      }
+    }
+  };
+  paint(9, 15, 0, 0, 0); // dark outline
+  paint(10.5, 13.5, 40, 40, 255); // red ring
+  paint(0, 2.2, 40, 40, 255); // red centre dot
+  return nativeImage.createFromBitmap(buf, { width, height });
+}
+
+async function screenshot(mark = null) {
   const { w, h } = screenInfo();
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: w, height: h } });
   const primary = sources.find((s) => String(s.display_id) === String(screen.getPrimaryDisplay().id)) || sources[0];
   if (!primary) throw new Error('تعذّر التقاط الشاشة.');
-  const jpg = primary.thumbnail.toJPEG(72);
+  let image = primary.thumbnail;
+  if (mark) {
+    try {
+      image = markPicture(image, mark.x, mark.y);
+    } catch {
+      // the picture without the ring is still useful
+    }
+  }
+  const jpg = image.toJPEG(72);
   return { width: w, height: h, data: jpg.toString('base64'), mimeType: 'image/jpeg' };
 }
 
+// 0-1000 grid point -> physical screen pixel.
 const toScreen = (x, y) => {
-  const { physW, physH, w, h } = screenInfo();
-  const nx = Math.round((Number(x) / w) * physW);
-  const ny = Math.round((Number(y) / h) * physH);
-  if (!Number.isFinite(nx) || !Number.isFinite(ny) || nx < 0 || ny < 0 || nx > physW || ny > physH) throw new Error(`النقطة (${x}, ${y}) خارج الشاشة (${w}×${h}).`);
-  return { x: nx, y: ny };
+  const { physW, physH } = screenInfo();
+  const gx = Number(x);
+  const gy = Number(y);
+  if (!Number.isFinite(gx) || !Number.isFinite(gy) || gx < 0 || gy < 0 || gx > GRID || gy > GRID)
+    throw new Error(`النقطة (${x}, ${y}) خارج الشاشة: الإحداثيات من 0 إلى 1000 على المحورين.`);
+  return { x: Math.round((gx / GRID) * (physW - 1)), y: Math.round((gy / GRID) * (physH - 1)) };
 };
 
 const VK = {
@@ -193,10 +233,18 @@ function parseKeys(combo) {
 
 // After every action Hajeen looks again, so he sees what his action did.
 const settle = (ms) => new Promise((r) => setTimeout(r, ms));
-async function after(action, ms = 450) {
+const GRID_NOTE = 'Coordinates are on a 0-1000 grid over this picture on both axes (0,0 = top-left, 1000,1000 = bottom-right), not pixels.';
+async function after(action, ms = 450, mark = null) {
   await settle(ms);
-  const shot = await screenshot();
-  return { done: action, screen: { width: shot.width, height: shot.height }, pictures: [{ data: shot.data, mimeType: shot.mimeType }] };
+  const shot = await screenshot(mark);
+  return {
+    done: action,
+    check: mark
+      ? 'The red ring in this picture is exactly where you clicked. If it is not on the target, click again with corrected coordinates. Only continue when the picture shows the click worked.'
+      : 'Look at this picture: only continue when it shows the action worked.',
+    note: GRID_NOTE,
+    pictures: [{ data: shot.data, mimeType: shot.mimeType }],
+  };
 }
 
 const CONTROL_TOOLS = new Set(['screen_look', 'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_drag']);
@@ -204,13 +252,13 @@ const CONTROL_TOOLS = new Set(['screen_look', 'computer_click', 'computer_type',
 async function runControl(name, args) {
   if (name === 'screen_look') {
     const shot = await screenshot();
-    return { screen: { width: shot.width, height: shot.height }, note: 'Coordinates for clicks are in these pixels.', pictures: [{ data: shot.data, mimeType: shot.mimeType }] };
+    return { note: GRID_NOTE, pictures: [{ data: shot.data, mimeType: shot.mimeType }] };
   }
   if (name === 'computer_click') {
     const p = toScreen(args.x, args.y);
     const button = ['left', 'right', 'middle'].includes(args.button) ? args.button : 'left';
     await send({ op: 'click', x: p.x, y: p.y, button, count: args.double ? 2 : 1 });
-    return after(`click ${button}${args.double ? ' x2' : ''} at ${args.x},${args.y}`);
+    return after(`click ${button}${args.double ? ' x2' : ''} at ${args.x},${args.y} (0-1000 grid)`, 450, { x: Number(args.x), y: Number(args.y) });
   }
   if (name === 'computer_type') {
     const text = String(args.text ?? '');
