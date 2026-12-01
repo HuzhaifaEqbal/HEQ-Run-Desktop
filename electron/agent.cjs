@@ -5,6 +5,7 @@ const { api } = require('./session.cjs');
 const { runTool, classifyCommandRisk } = require('./tools.cjs');
 const { KB_DIR } = require('./config.cjs');
 const { describe: describeOpen, openTarget, isAlwaysAllowed, setAlways, KIND_NAMES } = require('./openOnComputer.cjs');
+const { CONTROL_TOOLS, runControl } = require('./computer.cjs');
 
 const MAX_STEPS = 45;
 
@@ -39,6 +40,7 @@ const READ_ONLY_TOOLS = new Set([
   'preview_site',
   'search_knowledge',
   'open_on_computer', // only opens; asks the user first unless they chose "always" for that kind
+  'screen_look', // only looks; still needs the user's permission to see the screen
 ]);
 
 class Stop extends Error {}
@@ -105,9 +107,11 @@ async function runAgent(
   history,
   text,
   project,
-  { model = 'auto', session, mode = 'ask', tone = 'auto', recipe = null, attachments = [], skills = [], confirmPublish = null, confirmCommand = null, signal = null },
+  { model = 'auto', session, mode = 'ask', tone = 'auto', recipe = null, attachments = [], skills = [], confirmPublish = null, confirmCommand = null, onControl = null, signal = null },
   emit
 ) {
+  // Seeing the screen and using the mouse and keyboard: allowed once for this request, or always (Settings).
+  let controlAllowed = false;
   const parts = [{ text }, { text: MODES[mode] || MODES.ask }];
   if (Array.isArray(attachments) && attachments.length) {
     for (const att of attachments.slice(0, 6)) {
@@ -292,7 +296,26 @@ async function runAgent(
             continue;
           }
 
-          const result = await runTool(project, call.name, args, {
+          if (CONTROL_TOOLS.has(call.name) && !controlAllowed) {
+            if (!isAlwaysAllowed('control')) {
+              if (typeof confirmCommand !== 'function') throw new Error('التحكم بالجهاز غير متاح حالياً.');
+              emit({ type: 'stage', id, text: 'بانتظار إذنك للتحكم بالجهاز' });
+              const decision = await confirmCommand({ id, command: 'التحكم بالماوس والكيبورد', cwd: '', risk: 'control', open: { kind: 'control', kindName: 'الماوس والكيبورد', label: 'يشوف الشاشة ويكبس ويكتب لهالمهمة' } });
+              if (decision?.action === 'always') setAlways('control', true);
+              else if (decision?.action !== 'allow') {
+                const denied = 'رفض المستخدم التحكم بالجهاز. لا تحاول بطريقة أخرى.';
+                emit({ type: 'tool_failed', id, error: denied, detail: 'user_denied' });
+                results.push({ functionResponse: { name: call.name, response: { error: denied } } });
+                continue;
+              }
+            }
+            controlAllowed = true;
+            onControl?.();
+          }
+
+          const result = CONTROL_TOOLS.has(call.name)
+            ? await runControl(call.name, args)
+            : await runTool(project, call.name, args, {
             onProgress: (progress) => emit({ type: 'progress', id, progress }),
             notify: (message) => emit({ type: 'notice', text: message }),
             onStage: (stageText) => emit({ type: 'stage', id, text: stageText }),

@@ -158,6 +158,46 @@ function openLiveWindow(voice) {
     if (win && !win.isDestroyed()) win.webContents.send('live:closed');
   });
 }
+// While Hajeen controls the mouse and keyboard, a small bar stays at the top of the screen with a stop button.
+// It never takes focus, so it cannot steal the keyboard from the app he is working in.
+let controlBar = null;
+function showControlBar() {
+  if (controlBar && !controlBar.isDestroyed()) return;
+  const { screen } = require('electron');
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = 330;
+  controlBar = new BrowserWindow({
+    width,
+    height: 48,
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: area.y + 8,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    title: 'هجين يتحكم بجهازك',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
+  });
+  controlBar.setAlwaysOnTop(true, 'screen-saver');
+  controlBar.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  controlBar.removeMenu();
+  controlBar.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { hash: 'control-bar' });
+  controlBar.on('closed', () => (controlBar = null));
+  // Hajeen works in other apps: HEQ Run steps aside so it is not in his way (it comes back when he finishes).
+  if (win && !win.isDestroyed() && !win.isMinimized()) win.minimize();
+}
+function hideControlBar() {
+  if (controlBar && !controlBar.isDestroyed()) {
+    controlBar.close();
+    if (win && !win.isDestroyed()) win.flashFrame(true);
+  }
+  controlBar = null;
+}
 function closeLiveWindow() {
   if (liveWin && !liveWin.isDestroyed()) liveWin.close();
   liveWin = null;
@@ -830,6 +870,7 @@ app.whenReady().then(() => {
         skills: listRecipes(),
         confirmPublish,
         confirmCommand,
+        onControl: showControlBar,
         signal: controller.signal,
       };
       await runAgent(history, String(text).slice(0, 12000), project, options, (payload) => send('agent:event', payload));
@@ -839,6 +880,7 @@ app.whenReady().then(() => {
     } finally {
       if (activeAbortController === controller) activeAbortController = null;
       setAgentActive(false);
+      hideControlBar();
     }
   });
   ipcMain.handle('agent:reset', newConversation);

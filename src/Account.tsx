@@ -26,6 +26,7 @@ const OPEN_KINDS = [
   ['folder', 'المجلدات', 'يفتح المجلد في مستكشف الملفات'],
   ['app', 'التطبيقات', 'يشغّل تطبيقاً مثبّتاً على جهازك بالاسم'],
   ['url', 'صفحات الويب', 'يفتح الرابط في متصفحك الافتراضي'],
+  ['control', 'الماوس والكيبورد', 'يشوف الشاشة ويكبس ويكتب داخل أي تطبيق'],
 ] as const;
 function OpenPermissionsRow() {
   const heq = (window as any).heq;
@@ -40,8 +41,8 @@ function OpenPermissionsRow() {
   return (
     <div className="settings-row open-perms">
       <div className="settings-row-info">
-        <div className="settings-row-title">ما يفتحه هجين على جهازك بدون أن يسأل</div>
-        <div className="muted small">هجين يفتح فقط، ولا يعدّل ولا يحذف. ما ليس مفعّلاً هنا يسألك عنه في المحادثة كل مرة.</div>
+        <div className="settings-row-title">ما يفعله هجين على جهازك بدون أن يسأل</div>
+        <div className="muted small">ما ليس مفعّلاً هنا يسألك عنه في المحادثة (أو في نافذته العائمة أثناء المكالمة) قبل أن يبدأ.</div>
       </div>
       <div className="open-perms-list">
         {OPEN_KINDS.map(([kind, label, hint]) => (

@@ -507,6 +507,29 @@ h1, h2, h3 { font-weight: 600; margin: 0; line-height: 1.35; color: var(--fg-str
 }
 
 /* Command Approval Card */
+/* Asking the user: one line of what Hajeen wants, the target under it, three round icon answers. */
+.ask-card {
+  display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line-bright); box-shadow: var(--inset-top), 0 6px 24px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); animation: ask-in 0.22s ease both;
+}
+:root[data-theme='light'] .ask-card { background: linear-gradient(180deg, #fff, #f6f6f7); box-shadow: var(--inset-top), 0 6px 20px rgba(0, 0, 0, 0.06); }
+.ask-card.is-danger { border-color: var(--bad-border); background: var(--bad-soft); }
+.ask-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--fg-strong); border: 1px solid var(--line); }
+.ask-card.is-danger .ask-icon { color: var(--bad); background: transparent; border-color: var(--bad-border); }
+.ask-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ask-title { font-size: 13.5px; font-weight: 600; color: var(--fg-strong); }
+.ask-target { font-size: 12px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-target.is-code { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--code-fg); }
+.ask-hint { font-size: 11.5px; color: var(--muted); }
+.ask-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+.ask-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 999px; border: 1px solid var(--line-bright); background: var(--glass); color: var(--fg); cursor: pointer; transition: transform 0.12s, background 0.15s, border-color 0.15s; }
+.ask-btn:hover { transform: translateY(-1px); background: var(--glass-hover); border-color: var(--fg-strong); }
+.ask-btn.is-yes { background: var(--btn-primary-bg); color: var(--btn-primary-fg); border-color: var(--btn-primary-bg); }
+.ask-btn.is-yes:hover { opacity: 0.9; background: var(--btn-primary-bg); }
+.ask-btn.is-no:hover { color: var(--bad); border-color: var(--bad-border); background: var(--bad-soft); }
+@keyframes ask-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .approval-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-color: var(--line-bright); border-radius: 14px; }
 .approval-card.danger { border-color: var(--bad-border); background: var(--bad-soft); }
 .approval-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

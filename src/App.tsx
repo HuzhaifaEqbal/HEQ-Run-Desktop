@@ -70,8 +70,8 @@ type PendingCommandRequest = {
   id: string;
   command: string;
   cwd?: string;
-  risk: 'safe' | 'standard' | 'dangerous' | 'open';
-  open?: { kind: 'file' | 'folder' | 'app' | 'url'; kindName: string; label: string };
+  risk: 'safe' | 'standard' | 'dangerous' | 'open' | 'control';
+  open?: { kind: 'file' | 'folder' | 'app' | 'url' | 'control'; kindName: string; label: string };
 };
 type VideoFrameItem = { second: number; mimeType?: string; data: string };
 type AttachmentItem = {
@@ -2287,68 +2287,55 @@ export function App() {
                 )
               )}
 
-              {pendingCommand?.open && (
-                <div className="glass approval-card">
-                  <div className="approval-head">
-                    <div className="approval-title">
-                      <Icon d={pendingCommand.open.kind === 'folder' ? ICONS.folder : pendingCommand.open.kind === 'url' ? ICONS.globe : pendingCommand.open.kind === 'app' ? ICONS.panel : ICONS.file} size={16} />
-                      <b>هجين بدّه يفتح {pendingCommand.open.kindName} على جهازك</b>
-                    </div>
-                    <span className="risk-badge safe">فتح فقط</span>
-                  </div>
-                  <pre className="approval-cmd" dir="auto">{pendingCommand.open.label}</pre>
-                  <div className="muted small">بيفتحه بس. ما بيعدّل ولا بيحذف ولا بيشغّل أوامر. «اسمح دايماً» بتخليه يفتح أي ملف أو مجلد أو تطبيق أو رابط بعد هيك بدون ما يسأل، وفيك تلغيها من الإعدادات.</div>
-                  <div className="approval-actions">
-                    <button type="button" className="btn-primary compact-primary" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'allow' })}>
-                      اسمح هالمرة
-                    </button>
-                    <button type="button" className="btn-ghost" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'always' })}>
-                      اسمح دايماً
-                    </button>
-                    <button type="button" className="btn-ghost" onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'deny' })}>
-                      لا
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {pendingCommand && !pendingCommand.open && (
-                <div className={`glass approval-card ${pendingCommand.risk === 'dangerous' ? 'danger' : ''}`}>
-                  <div className="approval-head">
-                    <div className="approval-title">
-                      <Icon d={ICONS.terminal} size={16} />
-                      <b>موافقة مطلوبة لتشغيل أمر في الطرفية</b>
-                    </div>
-                    <span className={`risk-badge ${pendingCommand.risk}`}>
-                      {pendingCommand.risk === 'dangerous' ? 'أمر حساس — تحقق بعناية' : 'تنفيذ محلي'}
+              {pendingCommand && (() => {
+                const p = pendingCommand;
+                const isOpen = Boolean(p.open) && p.open!.kind !== 'control';
+                const isControl = p.open?.kind === 'control';
+                const danger = p.risk === 'dangerous';
+                const title = isControl
+                  ? 'هجين بدّه يتحكم بالماوس والكيبورد'
+                  : isOpen
+                    ? `هجين بدّه يفتح ${p.open!.kindName}`
+                    : danger
+                      ? 'هجين بدّه يشغّل أمر حساس'
+                      : 'هجين بدّه يشغّل أمر على جهازك';
+                const hint = isControl
+                  ? 'بيشوف الشاشة وبيكبس وبيكتب لهالمهمة. بتوقفه بأي لحظة من شريط «إيقاف» فوق الشاشة.'
+                  : isOpen
+                    ? 'بيفتح بس، ما بيعدّل ولا بيحذف.'
+                    : danger
+                      ? 'تأكد منه منيح قبل ما تسمح.'
+                      : 'بيشتغل داخل مجلد المشروع.';
+                const icon = isControl ? ICONS.target : p.open?.kind === 'folder' ? ICONS.folder : p.open?.kind === 'url' ? ICONS.globe : p.open?.kind === 'app' ? ICONS.panel : p.open ? ICONS.file : ICONS.terminal;
+                const answer = (action: 'allow' | 'always' | 'deny') => window.heq.confirmCommand(p.id, { action });
+                return (
+                  <div className={`ask-card ${danger ? 'is-danger' : ''}`} role="group" aria-label={title}>
+                    <span className="ask-icon" aria-hidden="true">
+                      <Icon d={icon} size={18} />
                     </span>
-                  </div>
-                  <pre className="approval-cmd" dir="ltr">
-                    $ {pendingCommand.command}
-                  </pre>
-                  {pendingCommand.cwd && (
-                    <div className="muted small" dir="ltr">
-                      cwd: {pendingCommand.cwd}
+                    <div className="ask-body">
+                      <div className="ask-title">{title}</div>
+                      <div className={`ask-target ${p.open ? '' : 'is-code'}`} dir={p.open ? 'auto' : 'ltr'} title={p.open ? p.open.label : p.command}>
+                        {p.open ? p.open.label : `$ ${p.command}`}
+                      </div>
+                      <div className="ask-hint">{hint}</div>
                     </div>
-                  )}
-                  <div className="approval-actions">
-                    <button
-                      type="button"
-                      className="btn-primary compact-primary"
-                      onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'allow' })}
-                    >
-                      السماح والتشغيل
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => window.heq.confirmCommand(pendingCommand.id, { action: 'deny' })}
-                    >
-                      رفض الأمر
-                    </button>
+                    <div className="ask-actions">
+                      <button type="button" className="ask-btn is-yes" onClick={() => answer('allow')} title="اسمح هالمرة" aria-label="اسمح هالمرة">
+                        <Icon d={ICONS.check} size={17} />
+                      </button>
+                      {p.open && (
+                        <button type="button" className="ask-btn" onClick={() => answer('always')} title={isControl ? 'اسمح دايماً بالتحكم' : 'اسمح دايماً بفتح أي شي'} aria-label="اسمح دايماً">
+                          <Icon d="M2 12l5 5L17 7M9 15l2 2L22 6" size={17} />
+                        </button>
+                      )}
+                      <button type="button" className="ask-btn is-no" onClick={() => answer('deny')} title="لا" aria-label="رفض">
+                        <Icon d={ICONS.close} size={16} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {pendingPublish && (() => {
                 const canSchedule = models?.heqLinkPublish?.scheduleMode === 'manual' || models?.heqLinkPublish?.scheduleMode === 'auto';

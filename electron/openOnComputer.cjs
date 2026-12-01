@@ -9,6 +9,8 @@ const { app, shell } = require('electron');
 
 const KINDS = ['file', 'folder', 'app', 'url'];
 const KIND_NAMES = { file: 'ملف', folder: 'مجلد', app: 'تطبيق', url: 'صفحة ويب' };
+// Permissions remembered as "always": the four kinds of opening, and controlling the mouse and keyboard.
+const PERM_KINDS = [...KINDS, 'control'];
 
 // Files that would run code when "opened": never opened as a file. Apps go through the "app" kind instead.
 const RUNNABLE = /\.(exe|bat|cmd|com|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|pif|hta|cpl|reg|lnk|jar|sh|command|app|scpt)$/i;
@@ -17,17 +19,17 @@ const permFile = () => path.join(app.getPath('userData'), 'open-permissions.json
 function readPermissions() {
   try {
     const data = JSON.parse(fs.readFileSync(permFile(), 'utf8'));
-    return { always: KINDS.filter((k) => data?.always?.[k] === true) };
+    return { always: PERM_KINDS.filter((k) => data?.always?.[k] === true) };
   } catch {
     return { always: [] };
   }
 }
 function setAlways(kind, on) {
-  if (!KINDS.includes(kind)) return readPermissions();
+  if (!PERM_KINDS.includes(kind)) return readPermissions();
   const current = new Set(readPermissions().always);
   if (on) current.add(kind);
   else current.delete(kind);
-  const always = Object.fromEntries(KINDS.map((k) => [k, current.has(k)]));
+  const always = Object.fromEntries(PERM_KINDS.map((k) => [k, current.has(k)]));
   fs.mkdirSync(path.dirname(permFile()), { recursive: true });
   fs.writeFileSync(permFile(), JSON.stringify({ always }, null, 2), 'utf8');
   return readPermissions();
