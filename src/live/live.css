@@ -11,7 +11,7 @@ html.live-overlay-page body::before, html.live-overlay-page body::after { displa
   gap: 8px;
   padding: 10px 14px 14px;
   user-select: none;
-  font-family: Alexandria, 'Segoe UI', sans-serif;
+  font-family: 'IBM Plex Sans Arabic', 'Segoe UI', sans-serif;
 }
 /* The orb is the handle: grab it to move the window anywhere on the screen. */
 .lv-drag { -webkit-app-region: drag; cursor: grab; display: grid; place-items: center; width: 170px; height: 170px; }
@@ -30,7 +30,7 @@ html.live-overlay-page body::before, html.live-overlay-page body::after { displa
 .lv-end { background: rgba(220, 38, 38, 0.85); border-color: transparent; }
 .lv-end:hover { background: #dc2626; }
 /* The stop bar while Hajeen controls the mouse and keyboard. */
-.cbar { height: 100vh; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; border-radius: 999px; background: rgba(12, 12, 14, 0.92); border: 1px solid rgba(239, 68, 68, 0.55); font-family: Alexandria, 'Segoe UI', sans-serif; user-select: none; box-sizing: border-box; }
+.cbar { height: 100vh; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; border-radius: 999px; background: rgba(12, 12, 14, 0.92); border: 1px solid rgba(239, 68, 68, 0.55); font-family: 'IBM Plex Sans Arabic', 'Segoe UI', sans-serif; user-select: none; box-sizing: border-box; }
 .cbar-dot { width: 9px; height: 9px; border-radius: 999px; background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.25); animation: cbar-pulse 1.2s ease-in-out infinite; }
 .cbar-text { flex: 1; color: #fff; font-size: 13px; font-weight: 600; }
 .cbar-stop { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 999px; border: 0; background: #ef4444; color: #fff; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
@@ -96,4 +96,4 @@ html.live-overlay-page body::before, html.live-overlay-page body::after { displa
 .pp-listen:hover { background: var(--glass-hover); }
 .pp-choose { border: 0; background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
 .pp-choose:disabled { opacity: 0.45; cursor: not-allowed; }
-.pp-count { font-size: 11px; color: var(--subtle); font-family: 'JetBrains Mono', monospace; }
+.pp-count { font-size: 11px; color: var(--subtle); font-family: 'IBM Plex Mono', monospace; }

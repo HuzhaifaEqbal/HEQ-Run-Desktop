@@ -655,29 +655,41 @@ const BUILDER_ERRORS = {
   credits_exhausted: 'خلص الرصيد.',
 };
 async function runBuilder(project, name, args, stage, signal) {
-  const folder = String(args.folder || 'site').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'site';
+  const isVideo = name === 'builder_build_video' || name === 'builder_fix_video';
+  const isFix = name === 'builder_fix' || name === 'builder_fix_video';
+  const defaultFolder = isVideo ? 'videos/custom' : 'site';
+  const folder = String(args.folder || defaultFolder).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || defaultFolder;
   inside(project, folder); // the folder must be inside the project
-  const body = { mode: name === 'builder_fix' ? 'fix' : 'build', folder, brief: args.brief || '', feedback: args.findings || '' };
+  const body = { mode: isFix ? 'fix' : 'build', kind: isVideo ? 'video' : 'site', folder, brief: args.brief || '', feedback: args.findings || '' };
   if (body.mode === 'fix') {
-    // the builder sees the site's current text files (not images or fonts)
+    // the builder sees the current text/code files (not images, videos, or fonts)
     const root = inside(project, folder);
     const files = [];
+    const textExt = isVideo ? /\.(tsx?|jsx?|css|json|md|svg|txt)$/i : /\.(html?|css|js|mjs|json|md|svg|txt)$/i;
     const walk = (dir) => {
       for (const entry of fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (/\.(html?|css|js|mjs|json|md|svg|txt)$/i.test(entry.name) && fs.statSync(full).size < 400_000)
+        else if (textExt.test(entry.name) && fs.statSync(full).size < 400_000)
           files.push({ path: path.relative(project, full).split(path.sep).join('/'), content: fs.readFileSync(full, 'utf8') });
       }
     };
     walk(root);
     body.files = files;
   }
-  stage(body.mode === 'build' ? 'المساعد البنّاء عم يصمم ويكتب الموقع' : 'المساعد البنّاء عم يصلّح اللي لقاه هجين');
+  stage(
+    isVideo
+      ? body.mode === 'build'
+        ? 'المساعد البنّاء عم يكتب مشاهد الفيديو بالكود'
+        : 'المساعد البنّاء عم يصلّح مشاهد الفيديو'
+      : body.mode === 'build'
+        ? 'المساعد البنّاء عم يصمم ويكتب الموقع'
+        : 'المساعد البنّاء عم يصلّح اللي لقاه هجين'
+  );
   const response = await api('/api/builder/run', { method: 'POST', body: JSON.stringify(body), signal });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw plain(BUILDER_ERRORS[data?.error] || 'تعذّر الوصول للمساعد البنّاء. كمّل البناء بنفسك.', data?.error || 'builder failed');
-  stage('جارٍ حفظ ملفات الموقع');
+  stage(isVideo ? 'جارٍ حفظ ملفات الفيديو' : 'جارٍ حفظ ملفات الموقع');
   const written = [];
   for (const file of data.files || []) {
     const target = inside(project, file.path);
@@ -698,6 +710,19 @@ async function runBuilder(project, name, args, stage, signal) {
     } catch {
       failedEdits.push(edit.path);
     }
+  }
+  if (isVideo) {
+    const entry = written.find((f) => /\/index\.tsx$/i.test(f.path))?.path || `${folder}/index.tsx`;
+    return {
+      summary: data.summary,
+      entry,
+      files_written: written,
+      files_edited: [...new Set(edited)],
+      ...(failedEdits.length ? { edits_not_applied: failedEdits, note_on_edits: 'Some edits did not match the file exactly; send them again with builder_fix_video.' } : {}),
+      notes: data.notes,
+      credits: data.usage?.credits,
+      next: `Inspect rendered stills with check_video({ spec: '${entry}' }), fix any visual or compile issues via builder_fix_video, then render with render_video({ spec: '${entry}' }).`,
+    };
   }
   const index = written.find((f) => /index\.html?$/i.test(f.path))?.path || `${folder}/index.html`;
   return {
@@ -842,7 +867,9 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     return require('./browser.cjs').browserConsole();
   }
 
-  if (name === 'builder_build' || name === 'builder_fix') return runBuilder(project, name, args, stage, signal);
+  if (name === 'builder_build' || name === 'builder_fix' || name === 'builder_build_video' || name === 'builder_fix_video') {
+    return runBuilder(project, name, args, stage, signal);
+  }
   if (name === 'preview_site') {
     const target = inside(project, args.path);
     if (!/\.html?$/i.test(target) || !fs.existsSync(target)) throw plain(`تعذر العثور على الصفحة ${args.path}.`, 'missing page');
@@ -863,8 +890,15 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
     return require('./compose.cjs').composeVideo(project, args);
   }
   if (name === 'check_video') {
+    const specAbs = inside(project, args.spec);
+    const { resolveTsxEntry, checkFreeVideo } = require('./freeVideo.cjs');
+    const tsxEntry = resolveTsxEntry(specAbs);
+    if (tsxEntry) {
+      stage('جارٍ تجميع كود الفيديو والتقاط إطارات المراجعة');
+      return checkFreeVideo(project, tsxEntry, args.seconds, { onStage: stage });
+    }
     stage('جارٍ فحص التخطيط والتقاط إطارات المراجعة');
-    return require('./check.cjs').checkVideo(project, inside(project, args.spec), args.seconds);
+    return require('./check.cjs').checkVideo(project, specAbs, args.seconds);
   }
   if (name === 'inspect_video_file') {
     const target = inside(project, args.path);
@@ -951,6 +985,13 @@ async function runTool(project, name, args, { onProgress = () => undefined, noti
   if (name === 'write_script') return writeScript(args, stage);
   if (name === 'plan_video') return planVideo(project, args, stage);
   if (name === 'render_video') {
+    const specAbs = inside(project, args.spec);
+    const { resolveTsxEntry, renderFreeVideo } = require('./freeVideo.cjs');
+    const tsxEntry = resolveTsxEntry(specAbs);
+    if (tsxEntry) {
+      stage('جارٍ تجميع وتصدير الفيديو محلياً على جهازك');
+      return await renderFreeVideo(project, tsxEntry, { onProgress, onStage: stage });
+    }
     try {
       return await renderVideo(project, args, onProgress, stage);
     } catch (error) {

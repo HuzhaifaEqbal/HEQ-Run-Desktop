@@ -53,7 +53,7 @@ async function step(history, model, session, tone, signal) {
     method: 'POST',
     signal,
     // What this build supports, so the server offers only tools and wording it can handle.
-    body: JSON.stringify({ contents: history, model, session, tone, features: ['grid1000', 'builder'] }),
+    body: JSON.stringify({ contents: history, model, session, tone, features: ['grid1000', 'builder', 'video-builder'] }),
   }).catch((err) => {
     if (err?.name === 'AbortError') throw new Stop(STOPS.aborted);
     return null;
@@ -107,25 +107,80 @@ function readProjectMemory(project) {
   return '';
 }
 
-// The model sometimes leaks a few stray tokens between tool calls ("മിഷ", "მდ", "lep", "Mars.تم ..."). They are not
-// words for the user: letters from scripts the app never speaks are removed, and a lone short Latin fragment glued to
-// Arabic text (or standing alone next to Arabic) is dropped. Real English sentences, code and names stay.
+// The model sometimes leaks stray tokens between tool calls ("മിഷ", "მდ", "lep", "ppingpping}", "boundingہ",
+// "compose_video", "textwidth", "cropped:1}", "-", "."). Strip those without touching real English replies or code.
 const FOREIGN_SCRIPT = /[^\p{Script=Arabic}\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]+/gu;
+const NON_ARABIC_PERSO_URDU = /[\u0679\u067E\u0686\u0688\u0691\u0698\u06A9\u06AF\u06BA\u06BE\u06C1\u06CC\u06D2]/g;
+const KNOWN_TOOL_NAMES = new Set([
+  'list_project_files', 'find_files', 'grep_search', 'read_file', 'write_file', 'edit_file', 'delete_file', 'move_file',
+  'run_command', 'web_search', 'fetch_url', 'browser_open', 'browser_snapshot', 'browser_click', 'browser_type',
+  'browser_scroll', 'browser_console', 'preview_site', 'builder_build', 'builder_fix', 'builder_build_video',
+  'builder_fix_video', 'write_script', 'plan_video', 'compose_video', 'check_video', 'inspect_video_file',
+  'probe_media', 'make_contact_sheet', 'cut_video_clip', 'map_workspace_project', 'render_video', 'import_files',
+  'measure_audio', 'read_skill', 'save_skill', 'publish_to_heq_link', 'open_on_computer', 'screen_look',
+  'computer_click', 'computer_type', 'computer_key', 'computer_scroll', 'computer_drag', 'email_search',
+  'email_read', 'email_draft', 'search_knowledge',
+]);
+const LEAKED_TOOL_RE = new RegExp(`(^|\\s)(?:${[...KNOWN_TOOL_NAMES].join('|')})\\b[:}\\]]*`, 'g');
+
 function cleanSaid(pieces, { withCalls = false } = {}) {
   const parts = pieces.map((p) => String(p || '').replace(FOREIGN_SCRIPT, ''));
-  // a step that only calls tools, with a stray word in front of it
-  if (withCalls && /^[A-Za-z]{1,6}[.,:]?$/.test(parts.join('').trim())) return '';
-  const hasArabic = parts.some((p) => /[؀-ۿ]/.test(p));
-  return parts
+  const rawJoined = parts.join('').trim();
+  if (!rawJoined) return '';
+  // Drop punctuation-only or single stray token messages before tool calls
+  if (/^[\s.,:;!?{}\[\]()\-–—•·_]+$/.test(rawJoined)) return '';
+  if (withCalls && (/^[A-Za-z0-9_.:{}\[\]\-]{1,24}$/.test(rawJoined) || KNOWN_TOOL_NAMES.has(rawJoined))) return '';
+
+  const hasArabic = parts.some((p) => /[\u0600-\u06FF]/.test(p));
+  let out = parts
     .map((p) => {
-      if (!hasArabic) return p;
-      const t = p.trim();
-      if (/^[A-Za-z]{1,6}[.,:]?$/.test(t)) return ''; // a fragment on its own
-      return p.replace(/(^|\s)[A-Za-z]{1,6}[.,:]?(?=[؀-ۿ])/g, '$1'); // a fragment glued to Arabic
+      let s = p;
+      if (hasArabic) {
+        // Remove Urdu/Persian stray letters that leak glued onto Latin/Arabic tokens (e.g. "boundingہصورة")
+        s = s.replace(NON_ARABIC_PERSO_URDU, '');
+        const t = s.trim();
+        if (!t || /^[\s.,:;!?{}\[\]()\-–—•·_]+$/.test(t)) return '';
+        if (/^[A-Za-z0-9_.:{}\[\]\-]{1,24}$/.test(t) && (/[_:{}\]]/.test(t) || t.length <= 12)) return '';
+        // Strip stray Latin/JSON/token fragments glued directly to an Arabic character (e.g. "ppingpping}جزء", "cropped:1}صورة", "textwidthوبصورة")
+        s = s.replace(/(^|\s)[A-Za-z_][A-Za-z0-9_.:{}\[\]\-]{0,24}(?=[\u0600-\u06FF])/g, '$1');
+        // Strip leading stray punctuation/connectors glued directly before "صورة" or "جزء"
+        s = s.replace(/(^|\n)\s*[.,:;{}\[\]\-–—]+\s*(?=[\u0600-\u06FF])/g, '$1');
+        s = s.replace(/(^|\n)\s*وب(?=صورة\s+لشاشة)/g, '$1');
+      }
+      return s;
     })
-    .join('')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
+    .join('');
+
+  // Never leak raw snake_case tool names into user narration (keep them inside code blocks only)
+  if (!out.includes('```')) {
+    out = out.replace(LEAKED_TOOL_RE, '$1');
+  }
+  out = out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (/^[\s.,:;!?{}\[\]()\-–—•·_]+$/.test(out)) return '';
+  return out;
+}
+
+// Detect raw visual screen descriptions Gemini sometimes emits right after seeing a screenshot, so they stay collapsed
+// under a compact toggle instead of flooding the chat conversation.
+const SCREEN_DUMP_START = /^(?:صورة لشاشة|جزء من الشاشة|تظهر في الصورة|تظهر الشاشة|الشاشة تعرض|في الصورة|هذه صورة|لقطة شاشة|The screenshot shows|The screen shows|This image shows)/i;
+const ACTION_TAIL_RE = /((?:سأقوم الآن|سأنقر|سأكتب|سأفحص الآن|سأضغط|سألقي نظرة|الآن سأ|لقد قمت|تم |دقيقة واحدة،)[^\n]*)$/;
+
+function splitScreenDump(text, { afterPictures = false, withCalls = false } = {}) {
+  if (!text || !afterPictures) return { chatText: text, screenNote: '' };
+  const trimmed = text.trim();
+  if (!SCREEN_DUMP_START.test(trimmed)) return { chatText: text, screenNote: '' };
+  // Separate a clean trailing action/summary sentence (if glued to the end of the visual dump)
+  const tailMatch = trimmed.match(ACTION_TAIL_RE);
+  if (tailMatch && tailMatch.index > 30) {
+    const desc = trimmed.slice(0, tailMatch.index).trim();
+    const tail = tailMatch[1].trim();
+    return { chatText: tail, screenNote: desc };
+  }
+  // Pure visual description during tool calls -> keep collapsed as screenNote
+  if (withCalls || trimmed.length > 140) {
+    return { chatText: '', screenNote: trimmed };
+  }
+  return { chatText: text, screenNote: '' };
 }
 
 async function runAgent(
@@ -195,6 +250,7 @@ async function runAgent(
   const mark = history.length;
   let nudges = 0;
   let compactedOnce = false;
+  let lastStepHadPictures = false;
 
   try {
     for (let i = 0; i < MAX_STEPS; i++) {
@@ -218,14 +274,19 @@ async function runAgent(
 
       history.push(data.content);
       emit({ type: 'usage', usage: data.usage, routed: data.routed || null, limits: data.limits, balance: data.balance });
+      const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
       // The model's private thinking (parts marked `thought`) stays in the history, never in the chat.
       const said = cleanSaid(
         data.content.parts.filter((part) => part.thought !== true).map((part) => part.text || ''),
-        { withCalls: data.content.parts.some((part) => part.functionCall) }
+        { withCalls: calls.length > 0 }
       );
-      if (said) emit({ type: 'text', text: said, routed: data.routed || null });
+      const { chatText, screenNote } = splitScreenDump(said, {
+        afterPictures: lastStepHadPictures,
+        withCalls: calls.length > 0,
+      });
+      if (screenNote) emit({ type: 'screen_note', text: screenNote });
+      if (chatText) emit({ type: 'text', text: chatText, routed: data.routed || null });
 
-      const calls = data.content.parts.filter((part) => part.functionCall).map((part) => part.functionCall);
       if (!calls.length) {
         const asks = /[؟?]/.test(said);
         if (!asks && nudges < 2 && i < MAX_STEPS - 1 && mode !== 'plan') {
@@ -423,6 +484,7 @@ async function runAgent(
         }
       }
 
+      lastStepHadPictures = pictures.length > 0;
       history.push({ role: 'user', parts: [...results, ...pictures] });
     }
     throw new Stop('استغرقت المهمة عدداً كبيراً من الخطوات. أرسل رسالة قصيرة لمتابعة العمل من النقطة الحالية.');

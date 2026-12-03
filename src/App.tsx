@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from '
 import { CoreOrb } from './CoreOrb';
 import { PersonaPicker } from './live/PersonaPicker';
 import { PersonaArt } from './live/PersonaArt';
+import { HajeenAtWork, StepIcon, iconForTool } from './icons/HeqIcons';
 import { personaById, saveVoice, savedVoice } from './live/personas';
 import { FileTree } from './FileTree';
 import { WelcomeShowcase } from './welcome/WelcomeShowcase';
@@ -221,7 +222,7 @@ type ToolStepData = {
   startedAt?: number;
 };
 type Step =
-  | { kind: 'user' | 'text' | 'notice' | 'stop'; text: string; routed?: RoutedInfo | null; attachments?: AttachmentItem[] }
+  | { kind: 'user' | 'text' | 'notice' | 'stop' | 'screen_note'; text: string; routed?: RoutedInfo | null; attachments?: AttachmentItem[] }
   | ToolStepData;
 
 declare global {
@@ -322,6 +323,8 @@ const TOOL_NAMES: Record<string, string> = {
   preview_site: 'معاينة موقع الويب',
   builder_build: 'المساعد البنّاء بنى الموقع',
   builder_fix: 'المساعد البنّاء صلّح الموقع',
+  builder_build_video: 'المساعد البنّاء بنى الفيديو بالكود',
+  builder_fix_video: 'المساعد البنّاء صلّح الفيديو',
   write_script: 'كتابة النص الصوتي',
   plan_video: 'تخطيط مشاهد الفيديو',
   compose_video: 'تنسيق الفيديو والصوت',
@@ -360,6 +363,8 @@ const LIVE_TOOL_VERBS: Record<string, string> = {
   preview_site: 'يجهّز المعاينة الحية…',
   builder_build: 'هجين بعت الفكرة للمساعد البنّاء، وهو عم يبني الموقع…',
   builder_fix: 'هجين بعت ملاحظاته للمساعد البنّاء، وهو عم يصلّح…',
+  builder_build_video: 'هجين بعت خطة الفيديو للمساعد البنّاء، وهو عم يكتب المشاهد بالكود…',
+  builder_fix_video: 'هجين بعت ملاحظات الإطارات للمساعد البنّاء، وهو عم يصلّح الفيديو…',
   write_script: 'يكتب النص الصوتي…',
   plan_video: 'يخطّط مشاهد الفيديو…',
   compose_video: 'ينسّق الفيديو والصوت…',
@@ -811,9 +816,12 @@ function ActionArt({ kind }: { kind: string }) {
 }
 function ActionStep({ step }: { step: ToolStepData }) {
   const info = actionInfo(step);
+  const bad = step.state === 'failed';
   return (
     <div className={`act-row is-${step.state}`}>
-      <span className="act-art">{step.state === 'failed' ? <Icon d={ICONS.close} size={14} /> : <ActionArt kind={info.art} />}</span>
+      <span className="act-art">
+        <StepIcon id={iconForTool(step.name)} state={step.state === 'running' ? 'running' : bad ? 'failed' : 'done'} size={18} />
+      </span>
       <span className="act-text" dir="auto">
         {info.text}
         {info.keys && (
@@ -824,7 +832,12 @@ function ActionStep({ step }: { step: ToolStepData }) {
           </span>
         )}
       </span>
-      {step.state === 'failed' && step.error && <span className="act-error">{short(step.error, 90)}</span>}
+      {step.state !== 'running' && (
+        <span className="result-mark" title={bad ? 'فشل' : 'تم'}>
+          <StepIcon id={bad ? 'result-failed' : 'result-done'} state={bad ? 'failed' : 'done'} size={15} label={bad ? 'فشل' : 'تم'} />
+        </span>
+      )}
+      {bad && step.error && <span className="act-error">{short(step.error, 90)}</span>}
     </div>
   );
 }
@@ -856,13 +869,7 @@ function TechStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
     <div className={`tool-flow ${step.state}`}>
       <button type="button" className="tool-flow-head" onClick={() => setOpen(!open)}>
         <span className={`tool-glyph ${step.state}`}>
-          {step.state === 'running' ? (
-            <span className="spinner-ring" />
-          ) : step.state === 'failed' ? (
-            <Icon d={ICONS.close} size={13} />
-          ) : (
-            <Icon d={toolIconPath(step.name)} size={14} />
-          )}
+          <StepIcon id={iconForTool(step.name)} state={step.state === 'running' ? 'running' : step.state === 'failed' ? 'failed' : 'done'} size={18} />
         </span>
         <span className="tool-flow-title">{title}</span>
         {target && <code className="tool-flow-target">{target}</code>}
@@ -873,16 +880,16 @@ function TechStep({ step, onOpenFile, onOpenTerminal, onOpenBrowser }: { step: T
               <span className="diff-pill-del">-{step.diff.removed}</span>
             </span>
           )}
-          {isTerminal && step.state !== 'running' && (
-            <span className={`exec-status-pill ${step.state === 'failed' || (typeof step.exitCode === 'number' && step.exitCode !== 0) ? 'bad' : 'ok'}`}>
-              {step.state === 'failed' || (typeof step.exitCode === 'number' && step.exitCode !== 0)
-                ? `✕ فشل${typeof step.exitCode === 'number' ? ` (${step.exitCode})` : ''}`
-                : '✓ نجح'}
-            </span>
-          )}
-          {!isTerminal && step.state === 'failed' && (
-            <span className="exec-status-pill bad">✕ فشل</span>
-          )}
+          {/* The result is an icon, not a word: done or failed (a failed command keeps its exit code beside it). */}
+          {step.state !== 'running' && (() => {
+            const bad = step.state === 'failed' || (isTerminal && typeof step.exitCode === 'number' && step.exitCode !== 0);
+            return (
+              <span className="result-mark" title={bad ? 'فشل' : 'تم'}>
+                <StepIcon id={bad ? 'result-failed' : 'result-done'} state={bad ? 'failed' : 'done'} size={16} label={bad ? 'فشل' : 'تم'} />
+                {bad && isTerminal && typeof step.exitCode === 'number' && <span className="muted small" dir="ltr">{step.exitCode}</span>}
+              </span>
+            );
+          })()}
           {typeof step.durationMs === 'number' && step.durationMs > 0 && (
             <span className="muted small" dir="ltr">
               {(step.durationMs / 1000).toFixed(1)}s
@@ -1518,7 +1525,7 @@ export function App() {
       const patch = (id: string, change: (step: ToolStepData) => Partial<ToolStepData>) =>
         setRunSteps((list) => list.map((step) => (step.kind === 'tool' && step.id === id ? { ...step, ...change(step) } : step)));
 
-      if (event.type === 'text' || event.type === 'notice') {
+      if (event.type === 'text' || event.type === 'notice' || event.type === 'screen_note') {
         setRunSteps((list) => [...list, { kind: event.type, text: event.text, routed: event.routed || null }]);
       }
       if (event.type === 'tool') {
@@ -2611,6 +2618,11 @@ export function App() {
                       setShowInspector(true);
                     }}
                   />
+                ) : step.kind === 'screen_note' ? (
+                  <details key={index} className="screen-note">
+                    <summary>تفاصيل ما رآه هجين على الشاشة</summary>
+                    <div className="screen-note-body">{step.text}</div>
+                  </details>
                 ) : (
                   <div key={index} className={`msg ${step.kind}`}>
                     {step.kind === 'user' && step.attachments && step.attachments.length > 0 && (
@@ -2867,14 +2879,15 @@ export function App() {
                 const runningTool = [...allTools].reverse().find((t) => t.state === 'running');
                 const liveVerb = runningTool
                   ? runningTool.stages[runningTool.stages.length - 1] || LIVE_TOOL_VERBS[runningTool.name] || 'يعمل هجين الآن…'
-                  : 'يحلّل الطلب ويفكّر في الخطوة التالية…';
+                  : 'يفكّر…';
                 const liveSub = runningTool
                   ? String(runningTool.args.url || runningTool.args.path || runningTool.args.command || runningTool.args.query || '')
                   : '';
                 return (
                   <div className="hajeen-live-presence">
                     <div className="hajeen-orb-stage">
-                      <CoreOrb mode={mood} size={64} />
+                      {/* Hajeen with the object of what he is doing now: a pen when writing, a book when reading… */}
+                      <HajeenAtWork persona={liveVoice} icon={runningTool ? iconForTool(runningTool.name) : 'think'} size={76} />
                     </div>
                     <div className="hajeen-live-copy">
                       <div className="hajeen-live-verb">{liveVerb}</div>
@@ -3323,14 +3336,17 @@ export function App() {
                             >
                               <div className="task-card-top">
                                 <span className={`tool-badge-icon ${step.state}`}>
-                                  {step.state === 'running' ? <span className="spinner-ring" /> : <Icon d={toolIconPath(step.name)} size={13} />}
+                                  <StepIcon id={iconForTool(step.name)} state={step.state === 'running' ? 'running' : step.state === 'failed' ? 'failed' : 'done'} size={16} />
                                 </span>
                                 <span className="task-card-title">
                                   {step.state === 'running' ? step.stages[step.stages.length - 1] || TOOL_NAMES[step.name] || step.name : TOOL_NAMES[step.name] || step.name}
                                 </span>
-                                <span className={`state-chip ${step.state}`}>
-                                  {step.state === 'running' ? 'قيد التنفيذ' : step.state === 'done' ? 'مكتمل' : 'فشل'}
-                                </span>
+                                <StepIcon
+                                  id={step.state === 'running' ? 'result-running' : step.state === 'done' ? 'result-done' : 'result-failed'}
+                                  state={step.state === 'running' ? 'running' : step.state === 'done' ? 'done' : 'failed'}
+                                  size={16}
+                                  label={step.state === 'running' ? 'قيد التنفيذ' : step.state === 'done' ? 'تم' : 'فشل'}
+                                />
                               </div>
                               {target && <code className="task-card-target">{target}</code>}
                               {step.diff && (
