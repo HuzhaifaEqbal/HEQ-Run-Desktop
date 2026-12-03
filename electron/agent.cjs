@@ -48,7 +48,28 @@ const READ_ONLY_TOOLS = new Set([
 
 class Stop extends Error {}
 
+// Keep only the latest 8 inline pictures in history so long browser/screen/video runs never exceed server size or picture limits.
+function pruneOldPictures(history, keep = 8) {
+  const coords = [];
+  for (let i = 0; i < history.length; i++) {
+    const parts = history[i]?.parts;
+    if (!Array.isArray(parts)) continue;
+    for (let j = 0; j < parts.length; j++) {
+      if (parts[j]?.inlineData) coords.push([i, j]);
+    }
+  }
+  if (coords.length <= keep) return;
+  const drop = new Set(coords.slice(0, coords.length - keep).map(([i, j]) => `${i}:${j}`));
+  for (let i = 0; i < history.length; i++) {
+    const parts = history[i]?.parts;
+    if (!Array.isArray(parts)) continue;
+    const kept = parts.filter((_, j) => !drop.has(`${i}:${j}`));
+    history[i].parts = kept.length ? kept : [{ text: '[تمت إزالة لقطة قديمة لتوفير السياق]' }];
+  }
+}
+
 async function step(history, model, session, tone, signal) {
+  pruneOldPictures(history, 8);
   const response = await api('/api/agent/turn', {
     method: 'POST',
     signal,
@@ -56,14 +77,16 @@ async function step(history, model, session, tone, signal) {
     body: JSON.stringify({ contents: history, model, session, tone, features: ['grid1000', 'builder', 'video-builder'] }),
   }).catch((err) => {
     if (err?.name === 'AbortError') throw new Stop(STOPS.aborted);
+    console.error('[agent] fetch /api/agent/turn failed:', err?.message || err);
     return null;
   });
   if (!response) throw new Stop(STOPS.offline);
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
-  const code = response.status === 402 ? 'credits' : data.error === 'agent_failed' ? data.reason : data.error;
+  const code = response.status === 402 ? 'credits' : response.status === 413 ? 'context_full' : data.error === 'agent_failed' ? data.reason : data.error;
+  console.error('[agent] /api/agent/turn HTTP', response.status, 'code:', code, 'reason:', data?.reason || '');
   if (code === 'too_long') return { tooLong: true };
-  if (code === 'context_full') return { contextFull: true };
+  if (code === 'context_full' || (code === 'invalid_conversation' && history.length > 6)) return { contextFull: true };
   throw new Stop(STOPS[code] || STOPS.server);
 }
 

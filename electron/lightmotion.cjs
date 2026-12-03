@@ -9,8 +9,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { SERVER, MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
-const { api, readSession } = require('./session.cjs');
+const { MOTION_DIR, MOTION_ENTRY } = require('./config.cjs');
+const { api } = require('./session.cjs');
 const { probeMedia, makeContactSheet, cutVideoClip, serveProject } = require('./media.cjs');
 const { transcribeWithLocalHeqStt } = require('./localStt.cjs');
 
@@ -91,18 +91,16 @@ async function ingestDesktopLightMotion(app, project, { filePath, language = 'ar
   const audio = await extractLocalAudio(project, filePath);
   const audioBuf = fs.readFileSync(audio.absPath);
 
-  // 1. Try server STT first (gives accurate word-level timestamps & voiceId)
+  // 1. Try server Light Motion ingest first (uses session.cjs api() which attaches the encrypted Bearer token automatically)
+  let lastError = '';
   try {
-    const session = readSession();
-    const headers = {
-      'Content-Type': 'audio/wav',
-      'X-Media-Kind': 'audio',
-      'X-HEQ-Client': 'desktop',
-      ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
-    };
-    const res = await fetch(`${SERVER}/api/lightmotion/ingest?language=${encodeURIComponent(language)}`, {
+    const res = await api(`/api/lightmotion/ingest?language=${encodeURIComponent(language)}`, {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'audio/wav',
+        'X-Media-Kind': 'audio',
+        'X-HEQ-Client': 'desktop',
+      },
       body: audioBuf,
     });
     const data = await res.json().catch(() => ({}));
@@ -118,14 +116,48 @@ async function ingestDesktopLightMotion(app, project, { filePath, language = 'ar
         durationSeconds: meta.durationSeconds,
       };
     }
-  } catch {
-    // Fallback to localStt.cjs below
+    lastError = data?.error || `ingest_http_${res.status}`;
+  } catch (err) {
+    lastError = err?.message || 'ingest_network_error';
   }
 
-  // 2. Fallback: 100% local PC transcription via localStt.cjs (HothaifaEqbal/heq-ai-stt-lite)
+  // 2. Fallback: server Gemini STT (/api/agent/stt) with base64 WAV (for clips up to ~8MB WAV)
+  if (audioBuf.length <= 8 * 1024 * 1024) {
+    try {
+      const sttRes = await api('/api/agent/stt', {
+        method: 'POST',
+        body: JSON.stringify({ audioBase64: audioBuf.toString('base64'), mimeType: 'audio/wav' }),
+      });
+      const sttData = await sttRes.json().catch(() => ({}));
+      if (sttRes.ok && sttData?.text) {
+        const tokens = String(sttData.text).trim().split(/\s+/).filter(Boolean);
+        const dur = Math.max(1, meta.durationSeconds || tokens.length * 0.45);
+        const words = tokens.map((w, i) => ({
+          w,
+          s: Number(((dur * i) / Math.max(1, tokens.length)).toFixed(2)),
+          e: Number(((dur * (i + 1)) / Math.max(1, tokens.length)).toFixed(2)),
+        }));
+        return {
+          voiceId: '',
+          seconds: Number(dur.toFixed(2)),
+          words,
+          localAudioRel: audio.relPath,
+          localAudioAbs: audio.absPath,
+          sourceFilePath: filePath,
+          usedLocalStt: true,
+          durationSeconds: meta.durationSeconds,
+        };
+      }
+      if (sttData?.error) lastError = sttData.error;
+    } catch (err) {
+      lastError = err?.message || lastError;
+    }
+  }
+
+  // 3. Fallback: 100% local PC transcription via localStt.cjs (HothaifaEqbal/heq-ai-stt-lite)
   const localRes = await transcribeWithLocalHeqStt(app, audioBuf.toString('base64'), 'audio/wav');
   if (!localRes?.ok || !localRes.text) {
-    throw new Error(localRes?.error || 'stt_failed');
+    throw new Error(localRes?.error || lastError || 'stt_failed');
   }
   const tokens = String(localRes.text).trim().split(/\s+/).filter(Boolean);
   const dur = Math.max(1, meta.durationSeconds || tokens.length * 0.45);

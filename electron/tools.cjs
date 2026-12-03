@@ -660,7 +660,7 @@ async function runBuilder(project, name, args, stage, signal) {
   const defaultFolder = isVideo ? 'videos/custom' : 'site';
   const folder = String(args.folder || defaultFolder).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || defaultFolder;
   inside(project, folder); // the folder must be inside the project
-  const body = { mode: isFix ? 'fix' : 'build', kind: isVideo ? 'video' : 'site', folder, brief: args.brief || '', feedback: args.findings || '' };
+  const body = { mode: isFix ? 'fix' : 'build', kind: isVideo ? 'video' : 'site', folder, brief: args.brief || '', feedback: args.findings || '', stream: true };
   if (body.mode === 'fix') {
     // the builder sees the current text/code files (not images, videos, or fonts)
     const root = inside(project, folder);
@@ -686,9 +686,52 @@ async function runBuilder(project, name, args, stage, signal) {
         ? 'المساعد البنّاء عم يصمم ويكتب الموقع'
         : 'المساعد البنّاء عم يصلّح اللي لقاه هجين'
   );
-  const response = await api('/api/builder/run', { method: 'POST', body: JSON.stringify(body), signal });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw plain(BUILDER_ERRORS[data?.error] || 'تعذّر الوصول للمساعد البنّاء. كمّل البناء بنفسك.', data?.error || 'builder failed');
+  const response = await api('/api/builder/run', {
+    method: 'POST',
+    headers: { Accept: 'text/event-stream' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  let data = null;
+  const ctype = String(response.headers.get('content-type') || '');
+  if (response.ok && ctype.includes('text/event-stream') && response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const events = buf.split(/\r?\n\r?\n/);
+      buf = events.pop() || '';
+      for (const block of events) {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trim());
+        if (!dataLines.length) continue;
+        let evt = null;
+        try {
+          evt = JSON.parse(dataLines.join('\n'));
+        } catch {
+          continue;
+        }
+        if (evt.type === 'progress') {
+          const kb = evt.chars ? ` (${Math.max(1, Math.round(evt.chars / 1024))} KB)` : '';
+          if (evt.file) stage(`المساعد البنّاء عم يكتب ${evt.file}${kb}`);
+          else if (evt.chars > 0) stage(`المساعد البنّاء عم يكتب الكود${kb}`);
+        } else if (evt.type === 'done') {
+          data = evt.payload || {};
+        } else if (evt.type === 'error') {
+          throw plain(BUILDER_ERRORS[evt.error] || 'تعذّر الوصول للمساعد البنّاء. كمّل البناء بنفسك.', evt.error || 'builder failed');
+        }
+      }
+    }
+    if (!data) throw plain('انقطع البث من المساعد البنّاء قبل اكتمال الملفات. جرّب تقسيم الطلب.', 'builder_stream_incomplete');
+  } else {
+    data = await response.json().catch(() => ({}));
+    if (!response.ok) throw plain(BUILDER_ERRORS[data?.error] || 'تعذّر الوصول للمساعد البنّاء. كمّل البناء بنفسك.', data?.error || 'builder failed');
+  }
   stage(isVideo ? 'جارٍ حفظ ملفات الفيديو' : 'جارٍ حفظ ملفات الموقع');
   const written = [];
   for (const file of data.files || []) {

@@ -453,6 +453,14 @@ app.whenReady().then(() => {
         const stat = fs.statSync(fullPath);
         const name = path.basename(fullPath);
         const ext = path.extname(name).toLowerCase();
+        // Sanitize uploaded filename to clean ASCII + single extension so ffprobe, Remotion, and shell tools never break on emoji/ornate brackets/double extensions.
+        const safeUploadName = (raw) => {
+          const baseExt = path.extname(raw).toLowerCase();
+          let stem = path.basename(raw, baseExt).replace(/\.(mp4|m4a|mp3|wav|mov|webm|mkv|png|jpg|jpeg|webp)$/i, '');
+          stem = stem.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+          if (!stem) stem = `upload-${randomUUID().slice(0, 6)}`;
+          return `${stem}${baseExt}`;
+        };
         if (IMAGE_MIMES[ext] && stat.size <= 1_400_000) {
           const base64 = fs.readFileSync(fullPath).toString('base64');
           items.push({
@@ -465,15 +473,15 @@ app.whenReady().then(() => {
             previewUrl: `data:${IMAGE_MIMES[ext]};base64,${base64}`,
           });
         } else if (VIDEO_EXTS.has(ext) && stat.size <= 300 * 1024 * 1024) {
-          // Copy video into project/assets/uploads AND extract key frames locally on the user's PC!
+          // Copy video into project/assets/uploads with a clean filename AND extract key frames locally on the user's PC!
           const uploadDir = path.join(project, 'assets', 'uploads');
           fs.mkdirSync(uploadDir, { recursive: true });
-          const dst = path.join(uploadDir, name);
+          const dst = path.join(uploadDir, safeUploadName(name));
           try {
             if (path.resolve(fullPath) !== path.resolve(dst)) fs.copyFileSync(fullPath, dst);
           } catch {}
           const relPath = fs.existsSync(dst) ? path.relative(project, dst).split(path.sep).join('/') : '';
-          const extracted = await extractVideoFrames(fullPath, { count: 6 });
+          const extracted = await extractVideoFrames(dst || fullPath, { count: 6 });
           const firstFrame = extracted.frames[0]?.data;
           items.push({
             id: randomUUID(),
@@ -497,10 +505,10 @@ app.whenReady().then(() => {
             textContent: fs.readFileSync(fullPath, 'utf8').slice(0, 24_000),
           });
         } else {
-          // Copy binary/media attachment into project/assets/uploads so agent tools can use it locally
+          // Copy binary/media attachment into project/assets/uploads with a clean filename so agent tools can use it locally
           const uploadDir = path.join(project, 'assets', 'uploads');
           fs.mkdirSync(uploadDir, { recursive: true });
-          const dst = path.join(uploadDir, name);
+          const dst = path.join(uploadDir, safeUploadName(name));
           fs.copyFileSync(fullPath, dst);
           items.push({
             id: randomUUID(),

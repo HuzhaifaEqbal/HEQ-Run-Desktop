@@ -318,7 +318,7 @@ async function extractVideoFrames(filePath, { count = 6, seconds: wanted = null 
 }
 
 async function probeMedia(filePath) {
-  if (!FFMPEG) throw new Error('FFmpeg غير متوفر على هذا الجهاز.');
+  if (!fs.existsSync(filePath)) throw new Error('الملف غير موجود.');
   const stat = fs.statSync(filePath);
   let durationSeconds = 0;
   let width = 0;
@@ -329,23 +329,47 @@ async function probeMedia(filePath) {
   let codecVideo = '';
   let codecAudio = '';
 
+  // Use ffprobe JSON output (clean exit 0, works reliably on all audio & video formats on Windows)
+  const ffprobeBin = fs.existsSync(FFPROBE) ? FFPROBE : 'ffprobe';
   try {
-    await run(FFMPEG, ['-hide_banner', '-i', filePath]);
-  } catch (err) {
-    const info = String(err.message || '');
-    const durMatch = info.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
-    if (durMatch) {
-      durationSeconds = Number((Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3])).toFixed(2));
+    const outBuf = await run(ffprobeBin, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath]);
+    const data = JSON.parse(outBuf.toString('utf8') || '{}');
+    const fmtDur = Number(data?.format?.duration);
+    if (Number.isFinite(fmtDur) && fmtDur > 0) durationSeconds = Number(fmtDur.toFixed(2));
+    for (const st of Array.isArray(data?.streams) ? data.streams : []) {
+      if (st.codec_type === 'video' && !hasVideo && st.disposition?.attached_pic !== 1) {
+        hasVideo = true;
+        codecVideo = String(st.codec_name || '');
+        width = Number(st.width) || 0;
+        height = Number(st.height) || 0;
+        const rateStr = String(st.avg_frame_rate || st.r_frame_rate || '');
+        const [num, den] = rateStr.split('/').map(Number);
+        if (num > 0 && den > 0) fps = Number((num / den).toFixed(2));
+        if (!durationSeconds && Number(st.duration) > 0) durationSeconds = Number(Number(st.duration).toFixed(2));
+      } else if (st.codec_type === 'audio' && !hasAudio) {
+        hasAudio = true;
+        codecAudio = String(st.codec_name || '');
+        if (!durationSeconds && Number(st.duration) > 0) durationSeconds = Number(Number(st.duration).toFixed(2));
+      }
     }
+  } catch {
+    // Fallback: parse full stderr from ffmpeg -i (never truncate to last line)
+    const ffmpegBin = fs.existsSync(FFMPEG) ? FFMPEG : 'ffmpeg';
+    const info = await new Promise((resolve) => {
+      const child = spawn(ffmpegBin, ['-hide_banner', '-i', filePath], { windowsHide: true });
+      let stderr = '';
+      child.stderr.on('data', (c) => (stderr += c.toString('utf8')));
+      child.on('error', () => resolve(''));
+      child.on('close', () => resolve(stderr));
+    });
+    const durMatch = info.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    if (durMatch) durationSeconds = Number((Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3])).toFixed(2));
     const videoLine = info.match(/Stream #[^\n]*Video:\s*([^,\s]+)[^\n]*/);
     if (videoLine) {
       hasVideo = true;
       codecVideo = videoLine[1];
       const dimMatch = videoLine[0].match(/(\d{2,5})x(\d{2,5})/);
-      if (dimMatch) {
-        width = Number(dimMatch[1]);
-        height = Number(dimMatch[2]);
-      }
+      if (dimMatch) { width = Number(dimMatch[1]); height = Number(dimMatch[2]); }
       const fpsMatch = videoLine[0].match(/(\d+(?:\.\d+)?)\s*fps/);
       if (fpsMatch) fps = Number(fpsMatch[1]);
     }
